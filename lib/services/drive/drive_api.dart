@@ -461,11 +461,15 @@ class GoogleConnection {
   final bool configured; // the server has Google import set up
   final bool connected; // this user connected their Google account
   final String? email;
-  const GoogleConnection({required this.configured, required this.connected, this.email});
+  /// Connected with "browse my Google Drive": the whole Drive can be listed
+  /// here (My Drive, Shared with me, search), no Google picker needed.
+  final bool fullAccess;
+  const GoogleConnection({required this.configured, required this.connected, this.email, this.fullAccess = false});
   factory GoogleConnection.fromJson(Map<String, dynamic> j) => GoogleConnection(
         configured: j['configured'] == true,
         connected: j['connected'] == true,
         email: j['email'] as String?,
+        fullAccess: j['full_access'] == true,
       );
 }
 
@@ -949,12 +953,15 @@ class DriveApi {
   Future<GoogleConnection> googleConnection() async => GoogleConnection.fromJson(
       ((await _c.get('/api/v1/imports/google/connection')) as Map?)?.cast<String, dynamic>() ?? const {});
 
-  /// What the user gave Posta Drive access to in Google Drive. [folder] null =
-  /// the top level; a Google folder id = its children.
-  Future<GooglePage> googleBrowse({String? folder, String? pageToken}) async {
+  /// Google Drive items. [folder] null = the top level; a Google folder id =
+  /// its children. With full access: [shared] lists "Shared with me" and
+  /// [query] searches by name; otherwise only what was picked is listed.
+  Future<GooglePage> googleBrowse({String? folder, String? pageToken, bool shared = false, String? query}) async {
     final data = await _c.get('/api/v1/imports/google/browse', query: {
       'folder': folder,
       'page_token': pageToken,
+      if (folder == null && query != null && query.isNotEmpty) 'q': query,
+      if (folder == null && (query == null || query.isEmpty) && shared) 'view': 'shared',
     }) as Map?;
     final items = ((data?['items'] as List?) ?? const [])
         .map((e) => GoogleItem.fromJson(e as Map<String, dynamic>))
@@ -965,8 +972,11 @@ class DriveApi {
   /// A one-time page for the app's browser sheet that connects Google Drive
   /// (if needed) and opens Google's picker, then returns to [callback]
   /// (postadrive://… or a loopback URL). Returns the path on this server.
-  Future<String> googleAppLink(String callback) async {
-    final data = await _c.post('/api/v1/imports/google/app-link', body: {'callback': callback}) as Map?;
+  /// [full]: connect with full read access ("browse my Google Drive") instead
+  /// of opening the picker.
+  Future<String> googleAppLink(String callback, {bool full = false}) async {
+    final data = await _c.post('/api/v1/imports/google/app-link',
+        body: {'callback': callback, if (full) 'access': 'full'}) as Map?;
     final path = data?['path'] as String?;
     if (path == null || !path.startsWith('/')) throw DriveException('bad_response', 'The server sent no Google link.', 0);
     return path;

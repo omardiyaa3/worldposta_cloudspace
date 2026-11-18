@@ -50,12 +50,17 @@ class DriveGoogleConnect {
   static const _scheme = 'postadrive';
   static bool get _loopback => Platform.isWindows || Platform.isLinux;
 
-  /// Runs the whole flow and says how it ended.
-  static Future<GoogleConnectResult> run(DriveApi api, String serverUrl) async {
+  /// Google's Picker doesn't work on Apple devices (Safari blocks the cookies
+  /// its frame needs), so there the app browses Google Drive itself instead.
+  static bool get pickerWorks => !(Platform.isIOS || Platform.isMacOS);
+
+  /// Runs the whole flow and says how it ended. [full]: connect with full read
+  /// access ("browse my Google Drive"); returns connected, no picker.
+  static Future<GoogleConnectResult> run(DriveApi api, String serverUrl, {bool full = false}) async {
     final base = serverUrl.endsWith('/') ? serverUrl.substring(0, serverUrl.length - 1) : serverUrl;
-    if (_loopback) return _viaBrowser(api, base);
-    if (Platform.isIOS) return _viaSafari(api, base);
-    final path = await api.googleAppLink('$_scheme://google');
+    if (_loopback) return _viaBrowser(api, base, full: full);
+    if (Platform.isIOS && !full) return _viaSafari(api, base);
+    final path = await api.googleAppLink('$_scheme://google', full: full);
     try {
       final result = await FlutterWebAuth2.authenticate(
         url: '$base$path',
@@ -100,10 +105,10 @@ class DriveGoogleConnect {
     }
   }
 
-  static Future<GoogleConnectResult> _viaBrowser(DriveApi api, String base) async {
+  static Future<GoogleConnectResult> _viaBrowser(DriveApi api, String base, {bool full = false}) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     try {
-      final path = await api.googleAppLink('http://127.0.0.1:${server.port}/google');
+      final path = await api.googleAppLink('http://127.0.0.1:${server.port}/google', full: full);
       final done = Completer<GoogleConnectResult>();
       final sub = server.listen((req) async {
         if (req.uri.path != '/google') {

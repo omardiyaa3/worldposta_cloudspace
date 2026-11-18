@@ -1,10 +1,13 @@
-// drive_google_screen.dart — the "Google Drive" section: what the user gave
-// Posta Drive access to in Google Drive (Google's drive.file permission: only
-// the files and folders picked in Google's picker).
+// drive_google_screen.dart — the "Google Drive" section.
 //
-// Connect and "Add from Google Drive" open Google's consent and picker in the
-// system's sign-in sheet (DriveGoogleConnect); then browse folders, open an
-// item in Google, or copy items into Posta Drive (an import job on the server).
+// Two ways in (DriveGoogleConnect):
+//  • Browse (full read access, conn.fullAccess): the whole Google Drive is
+//    listed here — My Drive, Shared with me, folders, search — and the user
+//    ticks what to copy. The only way on iPhone, iPad and Mac, where Google's
+//    picker can't reach the Google account (Safari blocks its cookies).
+//  • Picker (drive.file): only what was picked in Google's picker is listed;
+//    "Add from Google Drive" opens it (Android, Windows, Linux).
+// Then: open an item in Google, or copy items into Posta Drive (an import job).
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -27,7 +30,12 @@ class DriveGoogleScreen extends StatefulWidget {
   final String? serverUrl;
   final Future<bool> Function(Uri)? launcher;
   final Future<GoogleConnectResult> Function(DriveApi api, String serverUrl)? connector;
-  const DriveGoogleScreen({super.key, this.api, this.serverUrl, this.launcher, this.connector});
+  /// "Browse my Google Drive" connect (full access); injected in tests.
+  final Future<GoogleConnectResult> Function(DriveApi api, String serverUrl)? fullConnector;
+  /// Overrides whether Google's picker is offered (tests).
+  final bool? pickerWorks;
+  const DriveGoogleScreen(
+      {super.key, this.api, this.serverUrl, this.launcher, this.connector, this.fullConnector, this.pickerWorks});
 
   @override
   State<DriveGoogleScreen> createState() => _DriveGoogleScreenState();
@@ -41,8 +49,21 @@ class _DriveGoogleScreenState extends State<DriveGoogleScreen> {
   List<GoogleItem> _items = [];
   String _next = '';
   bool _loadingMore = false;
-  final Set<String> _selected = {};
+  // Ticked items; kept while moving between folders when browsing.
+  final Map<String, GoogleItem> _selected = {};
   bool _connecting = false;
+  bool _shared = false; // "Shared with me" tab (browse mode)
+  String _query = ''; // search being shown (browse mode)
+  final _searchCtrl = TextEditingController();
+
+  bool get _full => _conn?.fullAccess ?? false;
+  bool get _pickerWorks => widget.pickerWorks ?? DriveGoogleConnect.pickerWorks;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   DriveApi get _api => widget.api ?? context.read<DriveAccountManager>().activeApi!;
   String get _server => widget.serverUrl ?? context.read<DriveAccountManager>().activeAccount?.serverUrl ?? '';
@@ -62,12 +83,19 @@ class _DriveGoogleScreenState extends State<DriveGoogleScreen> {
     await launchUrl(u, mode: LaunchMode.externalApplication);
   }
 
-  /// Connect Google Drive if needed, then Google's picker; reload afterwards.
-  Future<void> _connect() async {
+  /// Connect with full access: browse the whole Google Drive here.
+  Future<void> _connectFull() => _connect(full: true);
+
+  /// Connect Google Drive if needed, then Google's picker (or, [full], the
+  /// "browse my Google Drive" permission); reload afterwards.
+  Future<void> _connect({bool full = false}) async {
     if (_connecting) return;
     setState(() => _connecting = true);
     try {
-      final r = await (widget.connector ?? DriveGoogleConnect.run)(_api, _server);
+      final run = full
+          ? (widget.fullConnector ?? (DriveApi a, String s) => DriveGoogleConnect.run(a, s, full: true))
+          : (widget.connector ?? DriveGoogleConnect.run);
+      final r = await run(_api, _server);
       switch (r.status) {
         case GoogleConnectStatus.picked:
           _snack(r.count == 1 ? 'Added 1 item from Google Drive.' : 'Added ${r.count} items from Google Drive.');
@@ -137,12 +165,14 @@ class _DriveGoogleScreenState extends State<DriveGoogleScreen> {
       final page = await _api.googleBrowse(
         folder: _path.isEmpty ? null : _path.last.id,
         pageToken: reset ? null : _next,
+        shared: _full && _shared,
+        query: _full ? _query : null,
       );
       if (!mounted) return;
       setState(() {
         _items = reset ? page.items : [..._items, ...page.items];
         _next = page.nextPageToken;
-        if (reset) _selected.clear();
+        if (reset && !_full) _selected.clear();
       });
     } on DriveException catch (e) {
       // Google access expired or was revoked → back to "connect".
@@ -154,6 +184,21 @@ class _DriveGoogleScreenState extends State<DriveGoogleScreen> {
       }
       rethrow;
     }
+  }
+
+  /// Browse mode: My Drive or Shared with me (clears a search).
+  Future<void> _tab(bool shared) async {
+    _shared = shared;
+    _query = '';
+    _searchCtrl.clear();
+    _path.clear();
+    await _reload();
+  }
+
+  Future<void> _search(String q) async {
+    _query = q.trim();
+    _path.clear();
+    await _reload();
   }
 
   Future<void> _enter(GoogleItem f) async {
@@ -247,13 +292,14 @@ class _DriveGoogleScreenState extends State<DriveGoogleScreen> {
                 Text('Connected as ${conn.email}', style: const TextStyle(fontSize: 12, color: AppColors.muted)),
             ]),
             Row(mainAxisSize: MainAxisSize.min, children: [
-              OutlinedButton.icon(
-                onPressed: _connecting ? null : _connect,
-                icon: _connecting
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.add, size: 18),
-                label: const Text('Add from Google Drive'),
-              ),
+              if (!_full && _pickerWorks)
+                OutlinedButton.icon(
+                  onPressed: _connecting ? null : _connect,
+                  icon: _connecting
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.add, size: 18),
+                  label: const Text('Add from Google Drive'),
+                ),
               IconButton(tooltip: 'Refresh', onPressed: _reload, icon: const Icon(Icons.refresh, color: AppColors.azure47)),
               PopupMenuButton<String>(
                 tooltip: 'More',
@@ -265,12 +311,69 @@ class _DriveGoogleScreenState extends State<DriveGoogleScreen> {
           ],
         ),
       ),
+      if (!_full) _browseOffer(pad),
+      if (_full) _browseBar(pad),
       if (_path.isNotEmpty) _breadcrumb(pad),
       if (_selected.isNotEmpty) _selectionBar(pad),
       const Divider(height: 1),
       Expanded(child: _list()),
     ]);
   }
+
+  /// Picker access: offer browsing the whole Google Drive instead (the only
+  /// way on Apple devices).
+  Widget _browseOffer(EdgeInsets pad) => Container(
+        margin: EdgeInsets.fromLTRB(pad.left, 0, pad.right, 8),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: AppColors.grey96, borderRadius: BorderRadius.circular(10)),
+        child: Row(children: [
+          Expanded(
+            child: Text(
+              _pickerWorks
+                  ? 'See your whole Google Drive here and tick what to copy.'
+                  : 'Let Posta Drive list your Google Drive here, then tick what to copy.',
+              style: const TextStyle(fontSize: 13, color: AppColors.body),
+            ),
+          ),
+          const SizedBox(width: 8),
+          ElevatedButton(
+            onPressed: _connecting ? null : _connectFull,
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.green700, foregroundColor: AppColors.white),
+            child: const Text('Browse'),
+          ),
+        ]),
+      );
+
+  /// Browse mode: My Drive / Shared with me, and search.
+  Widget _browseBar(EdgeInsets pad) => Padding(
+        padding: EdgeInsets.fromLTRB(pad.left, 0, pad.right, 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, label: Text('My Drive')),
+              ButtonSegment(value: true, label: Text('Shared with me')),
+            ],
+            selected: {_shared},
+            showSelectedIcon: false,
+            onSelectionChanged: (s) => _tab(s.first),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _searchCtrl,
+            textInputAction: TextInputAction.search,
+            onSubmitted: _search,
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'Search Google Drive',
+              prefixIcon: const Icon(Icons.search, size: 20),
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(tooltip: 'Clear search', icon: const Icon(Icons.close, size: 18), onPressed: () => _tab(_shared)),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+          ),
+        ]),
+      );
 
   Widget _breadcrumb(EdgeInsets pad) => Padding(
         padding: EdgeInsets.only(left: pad.left - 8, right: pad.right, bottom: 4),
@@ -282,7 +385,9 @@ class _DriveGoogleScreenState extends State<DriveGoogleScreen> {
               icon: const Icon(Icons.arrow_back, size: 20),
               onPressed: () => _up(_path.length - 1),
             ),
-            TextButton(onPressed: () => _up(0), child: const Text('Google Drive')),
+            TextButton(
+                onPressed: () => _up(0),
+                child: Text(!_full ? 'Google Drive' : _query.isNotEmpty ? 'Search' : _shared ? 'Shared with me' : 'My Drive')),
             for (var i = 0; i < _path.length; i++) ...[
               const Icon(Icons.chevron_right, size: 16, color: AppColors.muted),
               TextButton(
@@ -303,7 +408,7 @@ class _DriveGoogleScreenState extends State<DriveGoogleScreen> {
           TextButton(onPressed: () => setState(_selected.clear), child: const Text('Clear')),
           const SizedBox(width: 4),
           ElevatedButton.icon(
-            onPressed: () => _copy(_items.where((i) => _selected.contains(i.id)).toList()),
+            onPressed: () => _copy(_selected.values.toList()),
             icon: const Icon(Icons.drive_folder_upload, size: 18),
             label: const Text('Copy to Posta Drive'),
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.green700, foregroundColor: AppColors.white),
@@ -317,9 +422,13 @@ class _DriveGoogleScreenState extends State<DriveGoogleScreen> {
     if (_items.isEmpty) {
       return _message(
         Icons.add_to_drive,
-        _path.isEmpty
-            ? 'Nothing from Google Drive yet. Use “Add from Google Drive” to choose files and folders.'
-            : 'This folder is empty, or Google didn’t give access to what’s inside.',
+        _full
+            ? (_query.isNotEmpty ? 'Nothing in your Google Drive has that name.' : 'Nothing here.')
+            : _path.isEmpty
+                ? (_pickerWorks
+                    ? 'Nothing from Google Drive yet. Use “Add from Google Drive” to choose files and folders.'
+                    : 'Tap “Browse” to see your Google Drive here.')
+                : 'This folder is empty, or Google didn’t give access to what’s inside.',
       );
     }
     return RefreshIndicator(
@@ -345,7 +454,7 @@ class _DriveGoogleScreenState extends State<DriveGoogleScreen> {
   }
 
   Widget _row(GoogleItem f) {
-    final selected = _selected.contains(f.id);
+    final selected = _selected.containsKey(f.id);
     final sub = [
       if (f.modifiedAt != null) DateFormat('MMM d, y').format(f.modifiedAt!.toLocal()),
       if (!f.isFolder && f.size > 0) _size(f.size),
@@ -357,7 +466,7 @@ class _DriveGoogleScreenState extends State<DriveGoogleScreen> {
         Checkbox(
           value: selected,
           activeColor: AppColors.green700,
-          onChanged: (v) => setState(() => v == true ? _selected.add(f.id) : _selected.remove(f.id)),
+          onChanged: (v) => setState(() => v == true ? _selected[f.id] = f : _selected.remove(f.id)),
         ),
         Icon(_icon(f), color: _iconColor(f), size: 26),
       ]),
@@ -402,16 +511,25 @@ class _DriveGoogleScreenState extends State<DriveGoogleScreen> {
 
   Widget _notConnected() => _message(
         Icons.add_to_drive,
-        'Connect your Google account, then choose the files and folders you want here. '
-        'You can open them in Google or copy them into Posta Drive.',
-        action: ElevatedButton.icon(
-          onPressed: _connecting ? null : _connect,
-          icon: _connecting
-              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.white))
-              : const Icon(Icons.link, size: 18),
-          label: const Text('Connect Google Drive'),
-          style: ElevatedButton.styleFrom(backgroundColor: AppColors.green700, foregroundColor: AppColors.white),
-        ),
+        'Connect your Google account to see your Google Drive here and copy files into Posta Drive. '
+        'Posta Drive never changes anything in your Google Drive.',
+        action: Column(mainAxisSize: MainAxisSize.min, children: [
+          ElevatedButton.icon(
+            onPressed: _connecting ? null : _connectFull,
+            icon: _connecting
+                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.white))
+                : const Icon(Icons.link, size: 18),
+            label: const Text('Connect and browse my Google Drive'),
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.green700, foregroundColor: AppColors.white),
+          ),
+          if (_pickerWorks) ...[
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: _connecting ? null : _connect,
+              child: const Text('Or only share the files I choose'),
+            ),
+          ],
+        ]),
       );
 
   Widget _message(IconData icon, String text, {Widget? action, bool retry = false, String retryLabel = 'Try again'}) =>
