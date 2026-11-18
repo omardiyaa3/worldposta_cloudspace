@@ -141,35 +141,53 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
     if (_isAudio) _initAudio(bytes);
   }
 
-  // The device copy when it's the current version (no download), else the
-  // server's (kept on the device for next time), else — offline — whatever
-  // copy the device has.
-  Future<void> _load() async {
+  static const _notSavedOffline =
+      'You’re offline, and this file isn’t saved on this device. Files you open are kept for offline use.';
+
+  /// The file's bytes: the device copy when it's the current version (no
+  /// download), else the server's (kept on the device for next time), else —
+  /// offline — whatever copy the device has. Used by the preview, "Open
+  /// with…" and Download, so all of them work offline.
+  Future<({Uint8List bytes, bool fromDevice})> _fetch() async {
     final cache = _cache;
     final store = cache?.offline;
     final f = widget.file;
     final api = context.read<DriveAccountManager>().activeApi!;
     final current = await store?.get(f, currentOnly: true);
-    if (current != null) return _show(current);
+    if (current != null) return (bytes: current, fromDevice: false);
     try {
       final bytes = await api.download(f.id);
       cache?.noteResult(null);
       if (store != null) unawaited(store.put(f, bytes).then((_) => cache?.refreshKeptIds()));
-      _show(bytes);
+      return (bytes: bytes, fromDevice: false);
     } catch (e) {
       cache?.noteResult(e);
       if (isOfflineError(e)) {
         final saved = await store?.get(f);
-        if (saved != null) return _show(saved, fromDevice: true);
-        if (mounted) {
-          setState(() {
-            _error = 'You’re offline, and this file isn’t saved on this device. Files you open are kept for offline use.';
-            _loading = false;
-          });
-        }
-        return;
+        if (saved != null) return (bytes: saved, fromDevice: true);
+        throw const _OfflineNotSaved();
       }
-      if (mounted) setState(() { _error = friendlyError(e); _loading = false; });
+      rethrow;
+    }
+  }
+
+  /// Bytes for "Open with…"/Download: already loaded, else [_fetch].
+  Future<Uint8List> _ensureBytes() async {
+    if (_bytes != null) return _bytes!;
+    final r = await _fetch();
+    _bytes = r.bytes;
+    if (r.fromDevice && mounted) setState(() => _fromDevice = true);
+    return r.bytes;
+  }
+
+  String _errorText(Object e) => e is _OfflineNotSaved ? _notSavedOffline : friendlyError(e);
+
+  Future<void> _load() async {
+    try {
+      final r = await _fetch();
+      _show(r.bytes, fromDevice: r.fromDevice);
+    } catch (e) {
+      if (mounted) setState(() { _error = _errorText(e); _loading = false; });
     }
   }
 
@@ -189,28 +207,26 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
 
   Future<void> _download() async {
     try {
-      final api = context.read<DriveAccountManager>().activeApi!;
-      final bytes = _bytes ?? await api.download(widget.file.id);
+      final bytes = await _ensureBytes();
       final isMobile = Platform.isIOS || Platform.isAndroid;
       final path = await FilePicker.platform.saveFile(dialogTitle: 'Save ${widget.file.name}', fileName: widget.file.name, bytes: isMobile ? bytes : null);
       if (path == null) return;
       if (!isMobile) await File(path).writeAsBytes(bytes);
       _snack('"${widget.file.name}" saved');
     } catch (e) {
-      _snack('Download failed: ${friendlyError(e)}', err: true);
+      _snack('Download failed: ${_errorText(e)}', err: true);
     }
   }
 
   Future<void> _openWithSystem() async {
     try {
-      final api = context.read<DriveAccountManager>().activeApi!;
-      final bytes = _bytes ?? await api.download(widget.file.id);
+      final bytes = await _ensureBytes();
       final dir = await getTemporaryDirectory();
       final f = File('${dir.path}/${widget.file.name}');
       await f.writeAsBytes(bytes);
       await OpenFilex.open(f.path);
     } catch (e) {
-      _snack('Could not open: ${friendlyError(e)}', err: true);
+      _snack('Could not open: ${_errorText(e)}', err: true);
     }
   }
 
@@ -490,7 +506,12 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
           Text(widget.file.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.heading), textAlign: TextAlign.center),
           const SizedBox(height: 24),
           // Offline: Office Online can't load; open the saved copy instead.
-          if (_fromDevice || (_cache?.isOffline ?? false))
+          if ((_fromDevice || (_cache?.isOffline ?? false)) && !(_cache?.keptFileIds.contains(widget.file.id) ?? false) && _bytes == null)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 32),
+              child: Text(_notSavedOffline, textAlign: TextAlign.center, style: TextStyle(color: AppColors.body)),
+            )
+          else if (_fromDevice || (_cache?.isOffline ?? false))
             ElevatedButton.icon(
               onPressed: _openWithSystem,
               icon: const Icon(Icons.offline_pin, size: 18),
@@ -562,4 +583,9 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
           ]),
         ]),
       );
+}
+
+/// Offline, with no copy of the file on this device.
+class _OfflineNotSaved implements Exception {
+  const _OfflineNotSaved();
 }

@@ -337,7 +337,7 @@ class _DriveShareSheetState extends State<DriveShareSheet> {
                           dense: true,
                           leading: const CircleAvatar(radius: 14, backgroundColor: AppColors.green800, child: Icon(Icons.mail_outline, size: 14, color: AppColors.white)),
                           title: Text(_typedEmail!, style: const TextStyle(fontSize: 13)),
-                          subtitle: const Text('Outside your organization', style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                          subtitle: const Text('Not found in your organization: they’ll get an invite by email', style: TextStyle(fontSize: 11, color: AppColors.muted)),
                           trailing: _working
                               ? null
                               : TextButton.icon(
