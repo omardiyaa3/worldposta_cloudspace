@@ -18,6 +18,7 @@ import '../../models/drive_file.dart';
 import '../../services/drive/drive_account_manager.dart';
 import '../../services/drive/drive_api.dart';
 import '../../services/drive/drive_cache.dart';
+import '../../services/drive/drive_offline_store.dart' show isOfflineError;
 import '../../services/drive/drive_client.dart';
 import '../../widgets/file_type_badge.dart';
 import 'drive_open_file.dart';
@@ -75,6 +76,8 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
 
   DriveApi get _api => context.read<DriveAccountManager>().activeApi!;
   DriveCache get _cache => context.read<DriveCache>();
+  /// Files with a copy on this device (badge; they open offline).
+  Set<String> _kept = const {};
 
   bool get _isTrash => widget.mode == DriveViewMode.trash;
   bool get _isFiles => widget.mode == DriveViewMode.files;
@@ -196,7 +199,11 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          if (_files.isEmpty) _error = _friendly(e);
+          if (_files.isEmpty) {
+            _error = isOfflineError(e)
+                ? 'You’re offline. This list hasn’t been opened on this device yet, so it isn’t saved here.'
+                : _friendly(e);
+          }
           _loading = false;
         });
       }
@@ -759,7 +766,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
   @override
   Widget build(BuildContext context) {
     // Repaint when the cache updates (background refreshes, phase-2 loads).
-    context.watch<DriveCache>();
+    _kept = context.watch<DriveCache>().keptFileIds;
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1148,6 +1155,11 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Flexible(child: Text(f.name, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.heading), overflow: TextOverflow.ellipsis)),
+                if (!f.isDirectory && _kept.contains(f.id))
+                  const Padding(
+                    padding: EdgeInsets.only(left: 4),
+                    child: Tooltip(message: 'Saved on this device', child: Icon(Icons.offline_pin, size: 14, color: AppColors.green700)),
+                  ),
               ]),
               Text(
                 _isTrash && f.deletedAt != null

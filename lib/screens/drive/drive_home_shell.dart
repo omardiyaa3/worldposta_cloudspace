@@ -240,6 +240,25 @@ class _DriveHomeShellState extends State<DriveHomeShell> {
     }
   }
 
+  // No connection: say so, and that the lists and files come from the device.
+  Widget _offlineBanner(BuildContext context) {
+    final offline = context.select<DriveCache, bool>((c) => c.isOffline);
+    if (!offline) return const SizedBox.shrink();
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      color: AppColors.grey96,
+      child: const Row(children: [
+        Icon(Icons.cloud_off, size: 14, color: AppColors.body),
+        SizedBox(width: 8),
+        Expanded(
+          child: Text('You’re offline. Showing files saved on this device; files marked with a pin open without a connection.',
+              style: TextStyle(fontSize: 12, color: AppColors.heading)),
+        ),
+      ]),
+    );
+  }
+
   Widget _syncBanner(BuildContext context) {
     DriveSyncService? sync;
     try {
@@ -395,6 +414,7 @@ class _DriveHomeShellState extends State<DriveHomeShell> {
                   Expanded(child: Text('Storage almost full! Free up space.', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.filePdf))),
                 ]),
               ),
+            _offlineBanner(context),
             _syncBanner(context),
             Expanded(child: MediaQuery.removePadding(context: context, removeTop: true, child: _content())),
           ]),

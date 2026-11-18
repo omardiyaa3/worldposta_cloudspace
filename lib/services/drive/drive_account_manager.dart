@@ -13,12 +13,14 @@
 //   • the server does the real enforcement (token → tenant → RLS). The client's
 //     job is to never send the wrong token or surface a stale account's cache.
 
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import 'drive_account.dart';
 import 'drive_api.dart';
 import 'drive_client.dart';
+import 'drive_offline_store.dart';
 
 /// Validates a (serverUrl, token) pair and returns the caller's profile.
 /// Injectable so tests don't hit the network.
@@ -149,6 +151,8 @@ class DriveAccountManager extends ChangeNotifier {
     _accounts.removeWhere((a) => a.id == accountId);
     _apis.remove(accountId);
     await _tokens.delete(accountId);
+    // Signing out removes the lists and file copies kept for offline use.
+    unawaited(DriveOfflineStore.wipeAccount(accountId));
     if (_activeId == accountId) {
       _activeId = _accounts.isNotEmpty ? _accounts.first.id : null;
     }

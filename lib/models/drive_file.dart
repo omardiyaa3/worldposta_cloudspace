@@ -123,6 +123,36 @@ class DriveFile {
     );
   }
 
+  /// The wire shape [DriveFile.fromJson] reads (for the offline list store).
+  Map<String, dynamic> toJson() {
+    String? ts(DateTime? d) => d?.toUtc().toIso8601String();
+    return {
+      'id': id,
+      'kind': isDirectory ? 'folder' : 'file',
+      'name': name,
+      'size_bytes': sizeBytes,
+      if (createdAt != null) 'created_at': ts(createdAt),
+      if (updatedAt != null) 'updated_at': ts(updatedAt),
+      if (parentId != null) 'parent_id': parentId,
+      if (mimeType != null) 'mime_type': mimeType,
+      if (classification != null) 'classification': classification,
+      if (legalHold) 'legal_hold': true,
+      if (scanStatus != null) 'scan_status': scanStatus,
+      if (color != null) 'color': color,
+      if (emoji != null) 'emoji': emoji,
+      if (commentCount != null) 'comment_count': commentCount,
+      if (editorsCount != null) 'editors_count': editorsCount,
+      if (expiresAt != null) 'expires_at': ts(expiresAt),
+      if (permissionId != null) 'permission_id': permissionId,
+      if (shortcutId != null) 'shortcut_id': shortcutId,
+      if (myRole != null) 'my_role': myRole!.wire,
+      if (canEdit != null) 'can_edit': canEdit,
+      if (deletedAt != null) 'deleted_at': ts(deletedAt),
+      if (purgeAfter != null) 'purge_after': ts(purgeAfter),
+      if (lastAccess != null) 'last_access': ts(lastAccess),
+    };
+  }
+
   /// Filename extension (lowercased, no dot), empty for folders.
   String get extension {
     if (isDirectory) return '';

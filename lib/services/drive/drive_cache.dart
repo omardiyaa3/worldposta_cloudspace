@@ -12,12 +12,43 @@ import 'package:flutter/foundation.dart';
 
 import '../../models/drive_file.dart';
 import 'drive_api.dart';
+import 'drive_offline_store.dart';
 
 class DriveCache extends ChangeNotifier {
   final DriveApi api;
+  /// Lists and file copies kept on this device (null in tests).
+  final DriveOfflineStore? offline;
   Timer? _refreshTimer;
 
-  DriveCache(this.api);
+  DriveCache(this.api, {this.offline});
+
+  /// No connection on the last attempt: lists come from this device.
+  bool isOffline = false;
+
+  /// Files with a copy on this device (badge in lists; openable offline).
+  Set<String> keptFileIds = {};
+
+  void _setOffline(bool v) {
+    if (isOffline == v) return;
+    isOffline = v;
+    notifyListeners();
+  }
+
+  /// Call after a request: marks the app offline/online from its outcome.
+  void noteResult(Object? error) {
+    if (error == null) {
+      _setOffline(false);
+    } else if (isOfflineError(error)) {
+      _setOffline(true);
+    }
+  }
+
+  Future<void> refreshKeptIds() async {
+    final o = offline;
+    if (o == null) return;
+    keptFileIds = await o.keptIds();
+    notifyListeners();
+  }
 
   // ── cached collections ──────────────────────────────────────────────────
   List<DriveFile> rootFiles = [];
@@ -41,6 +72,7 @@ class DriveCache extends ChangeNotifier {
   String _key(String? parentId) => parentId ?? 'root';
 
   Future<void> init() async {
+    await _restoreSaved();
     await _loadAll();
     _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) => _loadAll());
   }
@@ -58,6 +90,44 @@ class DriveCache extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Shows the lists saved on this device right away (and when offline).
+  Future<void> _restoreSaved() async {
+    final o = offline;
+    if (o == null) return;
+    try {
+      final r = await Future.wait([
+        o.loadList('root'),
+        o.loadList('recent'),
+        o.loadList('shared_with_me'),
+        o.loadList('shared_by_me'),
+        o.loadList('starred'),
+      ]);
+      if (r[0] != null) {
+        rootFiles = r[0]!;
+        _folderCache['root'] = rootFiles;
+      }
+      recentFiles = r[1] ?? recentFiles;
+      sharedWithMe = r[2] ?? sharedWithMe;
+      sharedByMe = r[3] ?? sharedByMe;
+      starredFiles = r[4] ?? starredFiles;
+      final q = await o.loadValue('quota');
+      if (q != null) {
+        quota = DriveQuota(
+          usedBytes: (q['used'] as num?)?.toInt() ?? 0,
+          limitBytes: (q['limit'] as num?)?.toInt() ?? -1,
+          buckets: const [],
+          topLargest: const [],
+        );
+        _updateQuotaWarning();
+      }
+      keptFileIds = await o.keptIds();
+      if (r[0] != null) isFirstLoad = false;
+      notifyListeners();
+    } catch (e) {
+      debugPrint('DriveCache._restoreSaved: $e');
+    }
+  }
+
   Future<void> _loadAll() async {
     try {
       final phase1 = await Future.wait([
@@ -70,6 +140,10 @@ class DriveCache extends ChangeNotifier {
       recentFiles = phase1[2] as List<DriveFile>;
       _folderCache['root'] = rootFiles;
       _updateQuotaWarning();
+      isOffline = false;
+      unawaited(offline?.saveList('root', rootFiles));
+      unawaited(offline?.saveList('recent', recentFiles));
+      unawaited(offline?.saveValue('quota', {'used': quota!.usedBytes, 'limit': quota!.limitBytes}));
 
       isFirstLoad = false;
       _phase2Done = false;
@@ -87,12 +161,17 @@ class DriveCache extends ChangeNotifier {
       starredFiles = phase2[2] as List<DriveFile>;
       trashFiles = phase2[3] as List<DriveFile>;
       activityFeed = phase2[4] as List<DriveActivity>;
+      unawaited(offline?.saveList('shared_with_me', sharedWithMe));
+      unawaited(offline?.saveList('shared_by_me', sharedByMe));
+      unawaited(offline?.saveList('starred', starredFiles));
 
       _phase2Done = true;
       notifyListeners();
     } catch (e) {
       debugPrint('DriveCache._loadAll error: $e');
-      if (isFirstLoad) {
+      final wasOffline = isOffline;
+      if (isOfflineError(e)) isOffline = true;
+      if (isFirstLoad || wasOffline != isOffline) {
         isFirstLoad = false;
         notifyListeners();
       }
@@ -119,29 +198,52 @@ class DriveCache extends ChangeNotifier {
       _refreshFolder(parentId); // background
       return _folderCache[k]!;
     }
-    final files = await api.listFiles(parentId: parentId);
+    try {
+      final files = await api.listFiles(parentId: parentId);
+      _storeFolder(k, files);
+      _setOffline(false);
+      return files;
+    } catch (e) {
+      // No connection: the folder as it was last seen on this device.
+      if (isOfflineError(e)) {
+        _setOffline(true);
+        final saved = await offline?.loadList(_listKey(k));
+        if (saved != null) {
+          _folderCache[k] = saved;
+          return saved;
+        }
+      }
+      rethrow;
+    }
+  }
+
+  static String _listKey(String k) => k == 'root' ? 'root' : 'folder_$k';
+
+  void _storeFolder(String k, List<DriveFile> files) {
     _folderCache[k] = files;
     if (k == 'root') rootFiles = files;
-    return files;
+    unawaited(offline?.saveList(_listKey(k), files));
   }
 
   Future<void> _refreshFolder(String? parentId) async {
     try {
       final files = await api.listFiles(parentId: parentId);
-      final k = _key(parentId);
-      _folderCache[k] = files;
-      if (k == 'root') rootFiles = files;
+      _storeFolder(_key(parentId), files);
+      isOffline = false;
       notifyListeners();
-    } catch (_) {}
+    } catch (e) {
+      noteResult(e);
+    }
   }
 
   Future<void> refreshFolder(String? parentId) async {
     try {
       final files = await api.listFiles(parentId: parentId);
-      _folderCache[_key(parentId)] = files;
-      if (parentId == null) rootFiles = files;
+      _storeFolder(_key(parentId), files);
+      isOffline = false;
     } catch (e) {
       debugPrint('refreshFolder error: $e');
+      if (isOfflineError(e)) isOffline = true;
     }
     notifyListeners();
   }

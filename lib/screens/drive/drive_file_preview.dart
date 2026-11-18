@@ -3,6 +3,7 @@
 // Renders images, text, PDFs, and audio inline; anything else downloads and
 // opens with the system app. Content streams via the active account's DriveApi.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
@@ -19,7 +20,9 @@ import '../../config/theme.dart';
 import '../../models/drive_file.dart';
 import '../../services/drive/drive_account_manager.dart';
 import '../../services/drive/drive_api.dart';
+import '../../services/drive/drive_cache.dart';
 import '../../services/drive/drive_client.dart';
+import '../../services/drive/drive_offline_store.dart';
 import 'drive_office_editor.dart';
 import 'drive_open_file.dart' show driveOfficeExtensions;
 
@@ -35,6 +38,9 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
   Uint8List? _bytes;
   bool _loading = true;
   String? _error;
+  /// Showing the copy kept on this device because there's no connection
+  /// (it may be older than the file in Drive).
+  bool _fromDevice = false;
   AudioPlayer? _audio;
   Duration _dur = Duration.zero;
   Duration _pos = Duration.zero;
@@ -120,15 +126,49 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
     }
   }
 
-  Future<void> _load() async {
+  DriveCache? get _cache {
     try {
-      final api = context.read<DriveAccountManager>().activeApi!;
-      final bytes = await api.download(widget.file.id);
-      if (!mounted) return;
-      if (_isText) _originalText = utf8.decode(bytes, allowMalformed: true);
-      setState(() { _bytes = bytes; _loading = false; });
-      if (_isAudio) _initAudio(bytes);
+      return context.read<DriveCache>();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _show(Uint8List bytes, {bool fromDevice = false}) {
+    if (!mounted) return;
+    if (_isText) _originalText = utf8.decode(bytes, allowMalformed: true);
+    setState(() { _bytes = bytes; _fromDevice = fromDevice; _loading = false; });
+    if (_isAudio) _initAudio(bytes);
+  }
+
+  // The device copy when it's the current version (no download), else the
+  // server's (kept on the device for next time), else — offline — whatever
+  // copy the device has.
+  Future<void> _load() async {
+    final cache = _cache;
+    final store = cache?.offline;
+    final f = widget.file;
+    final api = context.read<DriveAccountManager>().activeApi!;
+    final current = await store?.get(f, currentOnly: true);
+    if (current != null) return _show(current);
+    try {
+      final bytes = await api.download(f.id);
+      cache?.noteResult(null);
+      if (store != null) unawaited(store.put(f, bytes).then((_) => cache?.refreshKeptIds()));
+      _show(bytes);
     } catch (e) {
+      cache?.noteResult(e);
+      if (isOfflineError(e)) {
+        final saved = await store?.get(f);
+        if (saved != null) return _show(saved, fromDevice: true);
+        if (mounted) {
+          setState(() {
+            _error = 'You’re offline, and this file isn’t saved on this device. Files you open are kept for offline use.';
+            _loading = false;
+          });
+        }
+        return;
+      }
       if (mounted) setState(() { _error = friendlyError(e); _loading = false; });
     }
   }
@@ -334,7 +374,21 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
           ? const Center(child: CircularProgressIndicator(color: AppColors.green700))
           : _error != null
               ? _errorView()
-              : _preview(),
+              : Column(children: [
+                  if (_fromDevice)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                      color: AppColors.grey96,
+                      child: const Row(children: [
+                        Icon(Icons.cloud_off, size: 16, color: AppColors.body),
+                        SizedBox(width: 8),
+                        Expanded(child: Text('Offline: showing the copy saved on this device. It may not have the latest changes.',
+                            style: TextStyle(fontSize: 12, color: AppColors.body))),
+                      ]),
+                    ),
+                  Expanded(child: _preview()),
+                ]),
     );
 
     // Cmd/Ctrl+S saves while editing; guard against losing unsaved changes on back.
@@ -375,7 +429,10 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const Icon(Icons.error_outline, size: 48, color: AppColors.filePdf),
           const SizedBox(height: 16),
-          Text(_error!, style: const TextStyle(color: AppColors.body)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 32),
+            child: Text(_error!, style: const TextStyle(color: AppColors.body), textAlign: TextAlign.center),
+          ),
           const SizedBox(height: 16),
           ElevatedButton(onPressed: () { setState(() { _loading = true; _error = null; }); _load(); }, child: const Text('Retry')),
         ]),
@@ -432,6 +489,15 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
           const SizedBox(height: 16),
           Text(widget.file.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.heading), textAlign: TextAlign.center),
           const SizedBox(height: 24),
+          // Offline: Office Online can't load; open the saved copy instead.
+          if (_fromDevice || (_cache?.isOffline ?? false))
+            ElevatedButton.icon(
+              onPressed: _openWithSystem,
+              icon: const Icon(Icons.offline_pin, size: 18),
+              label: const Text('Open the saved copy'),
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.green800, foregroundColor: AppColors.white),
+            )
+          else
           ElevatedButton.icon(
             onPressed: () => Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => DriveOfficeEditor(file: widget.file))),
             icon: const Icon(Icons.open_in_new, size: 18),

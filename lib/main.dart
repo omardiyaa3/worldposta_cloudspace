@@ -13,6 +13,7 @@ import 'services/drive/drive_account_manager.dart';
 import 'services/drive/drive_file_links.dart';
 import 'services/drive/drive_account_stores.dart';
 import 'services/drive/drive_cache.dart';
+import 'services/drive/drive_offline_store.dart';
 import 'services/drive/drive_sync_service.dart';
 import 'services/drive/tls_roots.dart';
 import 'screens/auth/drive_login_screen.dart';
@@ -106,7 +107,7 @@ class _CloudSpaceAppState extends State<CloudSpaceApp> with TrayListener, Window
     if (active != null && (_cache == null || activeId != _lastActiveId)) {
       _cache?.dispose();
       _sync?.dispose();
-      _cache = DriveCache(_accountMgr.activeApi!)..init();
+      _cache = DriveCache(_accountMgr.activeApi!, offline: DriveOfflineStore(active.id))..init();
       _sync = DriveSyncService(_accountMgr.activeApi!, active.id)..init();
       _lastActiveId = activeId;
     } else if (active == null) {
