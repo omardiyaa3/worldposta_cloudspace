@@ -117,7 +117,7 @@ class DriveShare {
 class DrivePermission {
   final String id;
   final String resourceId;
-  final String subjectType; // user | group | external_tenant_user (pending email invite)
+  final String subjectType; // user | group | email (outsider) | external_tenant_user (pending invite)
   final String subjectId;
   final String? subjectEmail;
   final String? subjectName;
@@ -153,7 +153,8 @@ class DrivePermission {
       resourceId: (j['resource_id'] as String?) ?? '',
       subjectType: (subj['type'] as String?) ?? 'user',
       subjectId: (subj['id'] as String?) ?? '',
-      subjectEmail: j['subject_email'] as String?,
+      // Outsiders come back as subject {type: email, email} with no id.
+      subjectEmail: (j['subject_email'] as String?) ?? (subj['email'] as String?),
       subjectName: j['subject_name'] as String?,
       role: DriveRoleX.fromWire(j['role'] as String?) ?? DriveRole.viewer,
       inheritedFrom: j['inherited_from'] as String?,
@@ -252,6 +253,10 @@ class DriveActivity {
   final String? actorUserId;
   final String actorName;
   final String actorEmail;
+  // Someone who edited or commented through a share link has no account:
+  // the name they typed (may be empty), with [viaLink] set.
+  final String linkVisitor;
+  final bool viaLink;
   const DriveActivity({
     required this.id,
     required this.action,
@@ -262,8 +267,12 @@ class DriveActivity {
     this.actorUserId,
     this.actorName = '',
     this.actorEmail = '',
+    this.linkVisitor = '',
+    this.viaLink = false,
   });
-  factory DriveActivity.fromJson(Map<String, dynamic> j) => DriveActivity(
+  factory DriveActivity.fromJson(Map<String, dynamic> j) {
+    final p = j['payload'] is Map ? j['payload'] as Map : const {};
+    return DriveActivity(
         id: j['id'].toString(),
         // /me/activity uses "action"; per-file /files/{id}/activity uses "type".
         action: (j['action'] as String?) ?? (j['type'] as String?) ?? '',
@@ -274,12 +283,20 @@ class DriveActivity {
         actorUserId: j['actor_user_id'] as String?,
         actorName: ((j['actor_name'] as String?) ?? '').trim(),
         actorEmail: ((j['actor_email'] as String?) ?? '').trim(),
+        linkVisitor: p['display_name'] is String ? (p['display_name'] as String).trim() : '',
+        viaLink: p['via_link'] == true || p['share_id'] != null,
       );
+  }
 
-  /// "You", the person's name or email, or '' when unknown.
+  /// "You", the person's name or email, a share-link visitor's name, or ''
+  /// when unknown.
   String actor(String? myUserId) {
-    if (myUserId != null && actorUserId == myUserId) return 'You';
-    return actorName.isNotEmpty ? actorName : actorEmail;
+    if (actorUserId != null && actorUserId!.isNotEmpty) {
+      if (myUserId != null && actorUserId == myUserId) return 'You';
+      return actorName.isNotEmpty ? actorName : actorEmail;
+    }
+    if (linkVisitor.isNotEmpty) return '$linkVisitor (via link)';
+    return viaLink ? 'Someone with the link' : '';
   }
 
   /// The action in plain words ("Edited", "Granted access"…).
@@ -320,6 +337,18 @@ class DriveActivity {
       'share.invitation_revoked': 'Cancelled an invitation',
       'wopi.opened': 'Opened in Office',
       'wopi.saved': 'Saved from Office',
+      'comment.posted': 'Commented',
+      'comment.posted_external': 'Commented',
+      'comment.edited': 'Edited a comment',
+      'comment.deleted': 'Deleted a comment',
+      'comment.assigned': 'Assigned a comment',
+      'folder.created': 'Created',
+      'folder.copied': 'Copied',
+      'version.labeled': 'Named a version',
+      'version.pruned': 'Cleaned up old versions',
+      'file.expiration_set': 'Set an expiry date',
+      'share.published': 'Published',
+      'share.unpublished': 'Unpublished',
     };
     final known = labels[a];
     if (known != null) return known;

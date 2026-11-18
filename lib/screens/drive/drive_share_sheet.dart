@@ -180,12 +180,17 @@ class _DriveShareSheetState extends State<DriveShareSheet> {
     if (role == p.role) return;
     setState(() => _working = true);
     try {
-      final pendingInvite = p.subjectType == 'external_tenant_user';
+      // People outside the organization are listed by email only (no id),
+      // as are pending invites: re-grant those by email. The grant overwrites
+      // expiry and "no resharing", so send them back unchanged.
+      final byEmail = p.subjectType == 'email' || p.subjectType == 'external_tenant_user';
       await _api.grantPermission(
           resourceId: widget.file.id,
-          subjectType: pendingInvite ? 'email' : p.subjectType,
-          subjectId: pendingInvite ? (p.subjectEmail ?? p.subjectId) : p.subjectId,
-          role: role);
+          subjectType: byEmail ? 'email' : p.subjectType,
+          subjectId: byEmail ? (p.subjectEmail ?? p.subjectId) : p.subjectId,
+          role: role,
+          expiresAt: p.expiresAt,
+          blockReshare: p.blockReshare ? true : null);
       await _load();
       _flash('Updated to ${_roleLabel(role)}');
     } catch (e) {

@@ -77,10 +77,13 @@ class DriveSyncMonitor extends StatelessWidget {
           ])),
           const SizedBox(height: 16),
           Row(children: [
+            // Dimmed while a sync runs: another tap would do nothing.
             Expanded(child: ElevatedButton.icon(
-              onPressed: s.syncFolder != null ? () { if (!s.isEnabled) s.start(); s.syncNow(); } : null,
-              icon: const Icon(Icons.sync, size: 18),
-              label: const Text('Sync Now'),
+              onPressed: s.syncFolder != null && !s.isSyncing ? () { if (!s.isEnabled) s.start(); s.syncNow(); } : null,
+              icon: s.isSyncing
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.muted))
+                  : const Icon(Icons.sync, size: 18),
+              label: Text(s.isSyncing ? 'Syncing…' : 'Sync Now'),
               style: ElevatedButton.styleFrom(backgroundColor: AppColors.green800, foregroundColor: AppColors.white, padding: const EdgeInsets.symmetric(vertical: 12)),
             )),
             const SizedBox(width: 12),

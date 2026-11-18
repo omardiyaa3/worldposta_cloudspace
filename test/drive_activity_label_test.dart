@@ -12,4 +12,9 @@ void main() {
     expect(DriveActivity.fromJson({'id': 3, 'type': 'share.accessed'}).describe('u1'), 'Opened the share link');
     expect(DriveActivity.fromJson({'id': 4, 'type': 'file.something_new'}).describe(null), 'Something new');
   });
+  test('names a share-link visitor, not the link owner', () {
+    expect(DriveActivity.fromJson({'id': 5, 'type': 'file.updated', 'actor_user_id': null, 'payload': {'via_link': true, 'display_name': 'Mahy'}}).describe('u1'), 'Mahy (via link) · Edited');
+    expect(DriveActivity.fromJson({'id': 6, 'type': 'file.updated', 'payload': {'via_link': true}}).describe('u1'), 'Someone with the link · Edited');
+    expect(DriveActivity.fromJson({'id': 7, 'type': 'comment.posted_external', 'payload': {'share_id': 's', 'display_name': 'Guest'}}).describe('u1'), 'Guest (via link) · Commented');
+  });
 }
