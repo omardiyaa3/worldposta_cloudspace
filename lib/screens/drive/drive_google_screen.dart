@@ -81,6 +81,11 @@ class _DriveGoogleScreenState extends State<DriveGoogleScreen> {
       if (r.status != GoogleConnectStatus.cancelled || !(_conn?.connected ?? false)) {
         _path.clear();
         await _load();
+      } else {
+        // Cancelled: stay where you were, but refresh — on iPhone the picker
+        // runs in Safari, and coming back without the return link may still
+        // have added items.
+        await _reload();
       }
     } catch (e) {
       _snack('Couldn’t open Google Drive: ${friendlyError(e)}', ok: false);
