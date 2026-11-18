@@ -6,6 +6,8 @@
 // system's sign-in sheet (DriveGoogleConnect); then browse folders, open an
 // item in Google, or copy items into Posta Drive (an import job on the server).
 
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -77,17 +79,13 @@ class _DriveGoogleScreenState extends State<DriveGoogleScreen> {
           break;
         case GoogleConnectStatus.error:
           _snack('Couldn’t connect Google Drive. Please try again.', ok: false);
-        case GoogleConnectStatus.needsChrome:
-          await _needsChrome();
-          return;
       }
       if (r.status != GoogleConnectStatus.cancelled || !(_conn?.connected ?? false)) {
         _path.clear();
         await _load();
       } else {
-        // Cancelled: stay where you were, but refresh — on iPhone the picker
-        // runs in Safari, and coming back without the return link may still
-        // have added items.
+        // Cancelled: stay where you were, but refresh (items may still have
+        // been added before the sheet was closed).
         await _reload();
       }
     } catch (e) {
@@ -95,23 +93,6 @@ class _DriveGoogleScreenState extends State<DriveGoogleScreen> {
     } finally {
       if (mounted) setState(() => _connecting = false);
     }
-  }
-
-  /// iPhone without Chrome: Google's picker only works in Chrome there.
-  Future<void> _needsChrome() async {
-    final get = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Google Chrome needed'),
-        content: const Text('On iPhone and iPad, choosing files from Google Drive opens Google Chrome, '
-            'because Google’s file window doesn’t work in Safari. Install Chrome, then try again.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Not now')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Get Chrome')),
-        ],
-      ),
-    );
-    if (get == true) await _launch(Uri.parse('https://apps.apple.com/app/id535886823'));
   }
 
   Future<void> _disconnect() async {
@@ -285,6 +266,7 @@ class _DriveGoogleScreenState extends State<DriveGoogleScreen> {
           ],
         ),
       ),
+      if (_appleDevice) _safariTip(pad),
       if (_path.isNotEmpty) _breadcrumb(pad),
       if (_selected.isNotEmpty) _selectionBar(pad),
       const Divider(height: 1),
@@ -420,10 +402,35 @@ class _DriveGoogleScreenState extends State<DriveGoogleScreen> {
     );
   }
 
+  // iPhone, iPad and Mac open Google's picker with Safari. Safari's "Prevent
+  // Cross-Site Tracking" blocks the Google cookies the picker needs, and Google
+  // then says "Can't access your Google Account" — say how to fix it.
+  bool get _appleDevice => Platform.isIOS || Platform.isMacOS;
+  static String get _safariSetting => Platform.isMacOS
+      ? 'Safari → Settings → Privacy → turn off “Prevent cross-site tracking”'
+      : 'Settings → Apps → Safari → turn off “Prevent Cross-Site Tracking”';
+
+  Widget _safariTip(EdgeInsets pad) => Container(
+        margin: EdgeInsets.fromLTRB(pad.left, 0, pad.right, 8),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(color: AppColors.grey96, borderRadius: BorderRadius.circular(8)),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Icon(Icons.info_outline, size: 16, color: AppColors.body),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'If Google says “Can’t access your Google Account”: $_safariSetting, then try again.',
+              style: const TextStyle(fontSize: 12, color: AppColors.body),
+            ),
+          ),
+        ]),
+      );
+
   Widget _notConnected() => _message(
         Icons.add_to_drive,
         'Connect your Google account, then choose the files and folders you want here. '
-        'You can open them in Google or copy them into Posta Drive.',
+        'You can open them in Google or copy them into Posta Drive.'
+        '${_appleDevice ? '\n\nIf Google says “Can’t access your Google Account”: $_safariSetting, then try again.' : ''}',
         action: ElevatedButton.icon(
           onPressed: _connecting ? null : _connect,
           icon: _connecting

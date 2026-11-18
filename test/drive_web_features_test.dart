@@ -270,28 +270,6 @@ void main() {
       expect(find.text('Connect Google Drive'), findsOneWidget);
     });
 
-    test('iPhone: the picker page opens in Chrome', () {
-      expect(DriveGoogleConnect.chromeUrl('https://drive.test/api/v1/imports/google/app?t=a%2Bb').toString(),
-          'googlechromes://drive.test/api/v1/imports/google/app?t=a%2Bb');
-    });
-
-    testWidgets('iPhone without Chrome: says Chrome is needed and links to it', (t) async {
-      final f = _Fake()
-        ..on('GET /api/v1/imports/google/connection', {'configured': true, 'connected': true})
-        ..on('GET /api/v1/imports/google/browse', {'items': [], 'next_page_token': ''});
-      final launched = await pump(t, f);
-      connectResult = const GoogleConnectResult(GoogleConnectStatus.needsChrome);
-      await t.tap(find.text('Add from Google Drive'));
-      // The button's spinner runs while the dialog is open: step frames.
-      for (var i = 0; i < 5; i++) {
-        await t.pump(const Duration(milliseconds: 100));
-      }
-      expect(find.text('Google Chrome needed'), findsOneWidget);
-      await t.tap(find.text('Get Chrome'));
-      await t.pumpAndSettle();
-      expect(launched.single.toString(), 'https://apps.apple.com/app/id535886823');
-    });
-
     testWidgets('server without Google import says so', (t) async {
       final f = _Fake()..on('GET /api/v1/imports/google/connection', {'configured': false, 'connected': false});
       await pump(t, f);

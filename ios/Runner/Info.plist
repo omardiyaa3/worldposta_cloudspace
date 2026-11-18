@@ -34,7 +34,6 @@
 			<array>
 				<string>cloudspace</string>
 				<string>nc</string>
-				<string>postadrive</string>
 			</array>
 		</dict>
 	</array>
@@ -42,10 +41,6 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<key>LSApplicationQueriesSchemes</key>
-	<array>
-		<string>googlechromes</string>
-	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
