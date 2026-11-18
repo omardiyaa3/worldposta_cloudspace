@@ -1,7 +1,7 @@
 name: cloudspace_app
 description: "CloudSpace - Your cloud, your way."
 publish_to: 'none'
-version: 1.0.7+26
+version: 1.0.8+27
 
 environment:
   sdk: ^3.9.2
