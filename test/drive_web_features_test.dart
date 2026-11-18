@@ -170,12 +170,10 @@ void main() {
 
   group('Google Drive screen', () {
     final connects = <String>[];
-    final fullConnects = <String>[];
     var connectResult = const GoogleConnectResult(GoogleConnectStatus.cancelled);
-    Future<List<Uri>> pump(WidgetTester t, _Fake f, {bool pickerWorks = true}) async {
+    Future<List<Uri>> pump(WidgetTester t, _Fake f) async {
       final launched = <Uri>[];
       connects.clear();
-      fullConnects.clear();
       await t.pumpWidget(MaterialApp(
         home: Scaffold(
           body: DriveGoogleScreen(
@@ -189,11 +187,6 @@ void main() {
               connects.add(server);
               return connectResult;
             },
-            fullConnector: (api, server) async {
-              fullConnects.add(server);
-              return connectResult;
-            },
-            pickerWorks: pickerWorks,
           ),
         ),
       ));
@@ -213,12 +206,12 @@ void main() {
         'next_page_token': '',
       });
       final launched = await pump(t, f);
-      expect(find.text('Connect and browse my Google Drive'), findsOneWidget);
+      expect(find.text('Connect Google Drive'), findsOneWidget);
       expect(f.calls.where((r) => r.url.path.endsWith('/browse')), isEmpty);
 
       connected = true;
       connectResult = const GoogleConnectResult(GoogleConnectStatus.picked, 1);
-      await t.tap(find.text('Or only share the files I choose'));
+      await t.tap(find.text('Connect Google Drive'));
       await t.pumpAndSettle();
       expect(connects, ['https://drive.test']);
       expect(launched, isEmpty); // no outside browser link
@@ -274,65 +267,36 @@ void main() {
           'error': {'code': 'not_connected', 'message': 'Google Drive access expired — connect it again.'}
         }, status: 409);
       await pump(t, f);
-      expect(find.text('Connect and browse my Google Drive'), findsOneWidget);
+      expect(find.text('Connect Google Drive'), findsOneWidget);
+    });
+
+    test('iPhone: the picker page opens in Chrome', () {
+      expect(DriveGoogleConnect.chromeUrl('https://drive.test/api/v1/imports/google/app?t=a%2Bb').toString(),
+          'googlechromes://drive.test/api/v1/imports/google/app?t=a%2Bb');
+    });
+
+    testWidgets('iPhone without Chrome: says Chrome is needed and links to it', (t) async {
+      final f = _Fake()
+        ..on('GET /api/v1/imports/google/connection', {'configured': true, 'connected': true})
+        ..on('GET /api/v1/imports/google/browse', {'items': [], 'next_page_token': ''});
+      final launched = await pump(t, f);
+      connectResult = const GoogleConnectResult(GoogleConnectStatus.needsChrome);
+      await t.tap(find.text('Add from Google Drive'));
+      // The button's spinner runs while the dialog is open: step frames.
+      for (var i = 0; i < 5; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('Google Chrome needed'), findsOneWidget);
+      await t.tap(find.text('Get Chrome'));
+      await t.pumpAndSettle();
+      expect(launched.single.toString(), 'https://apps.apple.com/app/id535886823');
     });
 
     testWidgets('server without Google import says so', (t) async {
       final f = _Fake()..on('GET /api/v1/imports/google/connection', {'configured': false, 'connected': false});
       await pump(t, f);
       expect(find.textContaining('isn’t available on this server'), findsOneWidget);
-      expect(find.text('Connect and browse my Google Drive'), findsNothing);
-    });
-
-    testWidgets('browse mode: whole Drive, tabs, search, ticks kept across folders', (t) async {
-      final f = _Fake()
-        ..on('GET /api/v1/imports/google/connection', {'configured': true, 'connected': true, 'full_access': true});
-      f.routes['GET /api/v1/imports/google/browse'] = (req) {
-        final q = req.url.queryParameters;
-        final items = q['folder'] == 'g1'
-            ? [{'id': 'g3', 'name': 'Inside.pdf', 'mime_type': 'application/pdf'}]
-            : q['view'] == 'shared'
-                ? [{'id': 's1', 'name': 'FromBoss.xlsx', 'mime_type': 'application/vnd.ms-excel'}]
-                : q['q'] == 'budget'
-                    ? [{'id': 'b1', 'name': 'Budget 2026', 'mime_type': 'application/pdf'}]
-                    : [
-                        {'id': 'g1', 'name': 'Plans', 'mime_type': 'application/vnd.google-apps.folder', 'is_folder': true},
-                        {'id': 'g2', 'name': 'Top.pdf', 'mime_type': 'application/pdf'},
-                      ];
-        return http.Response(jsonEncode({'data': {'items': items, 'next_page_token': ''}}), 200);
-      };
-      await pump(t, f, pickerWorks: false);
-      expect(find.text('Add from Google Drive'), findsNothing);
-      expect(find.text('Top.pdf'), findsOneWidget);
-
-      await t.tap(find.byType(Checkbox).at(1)); // Top.pdf
-      await t.tap(find.text('Plans'));
-      await t.pumpAndSettle();
-      await t.tap(find.byType(Checkbox).first); // Inside.pdf
-      await t.pump();
-      expect(find.text('2 selected'), findsOneWidget);
-
-      await t.tap(find.text('Shared with me'));
-      await t.pumpAndSettle();
-      expect(find.text('FromBoss.xlsx'), findsOneWidget);
-      expect(find.text('2 selected'), findsOneWidget);
-
-      await t.enterText(find.byType(TextField), 'budget');
-      await t.testTextInput.receiveAction(TextInputAction.search);
-      await t.pumpAndSettle();
-      expect(find.text('Budget 2026'), findsOneWidget);
-    });
-
-    testWidgets('Apple devices: no picker; Browse connects with full access', (t) async {
-      final f = _Fake()
-        ..on('GET /api/v1/imports/google/connection', {'configured': true, 'connected': true})
-        ..on('GET /api/v1/imports/google/browse', {'items': [], 'next_page_token': ''});
-      await pump(t, f, pickerWorks: false);
-      expect(find.text('Add from Google Drive'), findsNothing);
-      await t.tap(find.text('Browse'));
-      await t.pumpAndSettle();
-      expect(fullConnects, ['https://drive.test']);
-      expect(connects, isEmpty);
+      expect(find.text('Connect Google Drive'), findsNothing);
     });
   });
 

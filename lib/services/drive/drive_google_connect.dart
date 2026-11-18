@@ -6,10 +6,11 @@
 //
 // Google refuses sign-in inside embedded web views, so the page opens in a
 // real browser:
-//   • iPhone/iPad: the Safari app, which comes back with postadrive://google.
-//     Not the in-app sign-in sheet (ASWebAuthenticationSession): there Safari
-//     blocks the cookies Google's Picker frame needs, and it shows "Can't
-//     access your Google Account" even when signed in. The Safari app works.
+//   • iPhone/iPad: Google Chrome, which comes back with postadrive://google.
+//     Google's Picker doesn't work in Safari (the in-app sign-in sheet or the
+//     Safari app): Safari blocks the cookies the Picker's frame needs and it
+//     says "Can't access your Google Account". Chrome works. Without Chrome
+//     the app says it's needed (a known limitation).
 //   • Mac: ASWebAuthenticationSession; Android: an Auth Tab / Custom Tab
 //     (callback postadrive://google).
 //   • Windows and Linux: the default browser with a loopback callback
@@ -27,7 +28,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'drive_api.dart';
 
-enum GoogleConnectStatus { picked, connected, cancelled, error }
+enum GoogleConnectStatus { picked, connected, cancelled, error, needsChrome }
 
 class GoogleConnectResult {
   final GoogleConnectStatus status;
@@ -50,17 +51,12 @@ class DriveGoogleConnect {
   static const _scheme = 'postadrive';
   static bool get _loopback => Platform.isWindows || Platform.isLinux;
 
-  /// Google's Picker doesn't work on Apple devices (Safari blocks the cookies
-  /// its frame needs), so there the app browses Google Drive itself instead.
-  static bool get pickerWorks => !(Platform.isIOS || Platform.isMacOS);
-
-  /// Runs the whole flow and says how it ended. [full]: connect with full read
-  /// access ("browse my Google Drive"); returns connected, no picker.
-  static Future<GoogleConnectResult> run(DriveApi api, String serverUrl, {bool full = false}) async {
+  /// Runs the whole flow and says how it ended.
+  static Future<GoogleConnectResult> run(DriveApi api, String serverUrl) async {
     final base = serverUrl.endsWith('/') ? serverUrl.substring(0, serverUrl.length - 1) : serverUrl;
-    if (_loopback) return _viaBrowser(api, base, full: full);
-    if (Platform.isIOS && !full) return _viaSafari(api, base);
-    final path = await api.googleAppLink('$_scheme://google', full: full);
+    if (_loopback) return _viaBrowser(api, base);
+    if (Platform.isIOS) return _viaChrome(api, base);
+    final path = await api.googleAppLink('$_scheme://google');
     try {
       final result = await FlutterWebAuth2.authenticate(
         url: '$base$path',
@@ -75,10 +71,16 @@ class DriveGoogleConnect {
     }
   }
 
-  /// iPhone/iPad: the Safari app, back to the app with postadrive://google.
-  /// Coming back without that link (switching apps, or Cancel in Safari
-  /// without returning) counts as cancelled.
-  static Future<GoogleConnectResult> _viaSafari(DriveApi api, String base) async {
+  /// Chrome on iPhone opens https pages given as googlechromes://… .
+  static Uri chromeUrl(String httpsUrl) => Uri.parse(httpsUrl.replaceFirst(RegExp(r'^https://'), 'googlechromes://'));
+
+  /// iPhone/iPad: Google Chrome, back to the app with postadrive://google.
+  /// Coming back without that link (switching apps, or leaving Chrome without
+  /// returning) counts as cancelled. No Chrome: needsChrome.
+  static Future<GoogleConnectResult> _viaChrome(DriveApi api, String base) async {
+    if (!await canLaunchUrl(Uri.parse('googlechromes://'))) {
+      return const GoogleConnectResult(GoogleConnectStatus.needsChrome);
+    }
     final path = await api.googleAppLink('$_scheme://google');
     final done = Completer<GoogleConnectResult>();
     final sub = AppLinks().uriLinkStream.listen((u) {
@@ -94,8 +96,8 @@ class DriveGoogleConnect {
     });
     WidgetsBinding.instance.addObserver(watch);
     try {
-      if (!await launchUrl(Uri.parse('$base$path'), mode: LaunchMode.externalApplication)) {
-        return const GoogleConnectResult(GoogleConnectStatus.error);
+      if (!await launchUrl(chromeUrl('$base$path'), mode: LaunchMode.externalApplication)) {
+        return const GoogleConnectResult(GoogleConnectStatus.needsChrome);
       }
       return await done.future.timeout(const Duration(minutes: 20),
           onTimeout: () => const GoogleConnectResult(GoogleConnectStatus.cancelled));
@@ -105,10 +107,10 @@ class DriveGoogleConnect {
     }
   }
 
-  static Future<GoogleConnectResult> _viaBrowser(DriveApi api, String base, {bool full = false}) async {
+  static Future<GoogleConnectResult> _viaBrowser(DriveApi api, String base) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     try {
-      final path = await api.googleAppLink('http://127.0.0.1:${server.port}/google', full: full);
+      final path = await api.googleAppLink('http://127.0.0.1:${server.port}/google');
       final done = Completer<GoogleConnectResult>();
       final sub = server.listen((req) async {
         if (req.uri.path != '/google') {
