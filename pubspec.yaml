@@ -36,6 +36,7 @@ dependencies:
   cupertino_http: ^2.4.0
   flutter_web_auth_2: ^4.1.0
   app_links: ^7.2.2
+  connectivity_plus: ^7.3.2
 dev_dependencies:
   flutter_test:
     sdk: flutter

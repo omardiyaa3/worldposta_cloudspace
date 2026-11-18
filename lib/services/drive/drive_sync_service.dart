@@ -19,6 +19,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:mime/mime.dart';
 import 'package:path_provider/path_provider.dart';
@@ -32,12 +33,71 @@ import 'folder_access.dart';
 
 export 'drive_sync_reconcile.dart'; // re-export pure types for existing imports
 
+// ── Wi-Fi only (phones) ─────────────────────────────────────────────────────
+
+/// True when the phone's only connection is mobile data (no Wi-Fi/Ethernet).
+/// A VPN rides on whatever is underneath, so it doesn't change the answer.
+bool onMobileDataOnly(List<ConnectivityResult> r) =>
+    r.contains(ConnectivityResult.mobile) &&
+    !r.contains(ConnectivityResult.wifi) &&
+    !r.contains(ConnectivityResult.ethernet);
+
+/// Tells the sync whether the phone is on mobile data only (fake in tests).
+class SyncNetwork {
+  const SyncNetwork();
+  Future<bool> mobileDataOnly() async => onMobileDataOnly(await Connectivity().checkConnectivity());
+  Stream<bool> get mobileDataOnlyChanges => Connectivity().onConnectivityChanged.map(onMobileDataOnly);
+}
+
 // ── The service ─────────────────────────────────────────────────────────────
 
 class DriveSyncService extends ChangeNotifier {
   final DriveApi api;
   final String accountId; // for the journal filename
-  DriveSyncService(this.api, this.accountId);
+  final SyncNetwork _network;
+  /// [phone] overrides the platform check (tests).
+  DriveSyncService(this.api, this.accountId, {SyncNetwork network = const SyncNetwork(), bool? phone})
+      : _network = network,
+        _phone = phone ?? (Platform.isIOS || Platform.isAndroid);
+
+  // ── Wi-Fi only ──────────────────────────────────────────────────────────
+  final bool _phone;
+  bool _wifiOnly = false;
+  bool _onMobileData = false; // last known network state
+  bool _waitingForWifi = false;
+  StreamSubscription<bool>? _netSub;
+
+  /// The "Wi-Fi only" choice is offered on phones (computers aren't metered).
+  bool get supportsWifiOnly => _phone;
+  bool get wifiOnly => _wifiOnly;
+  /// A sync is due but held back until the phone is on Wi-Fi.
+  bool get waitingForWifi => _waitingForWifi;
+  bool get _heldForWifi => _phone && _wifiOnly && _onMobileData;
+
+  Future<void> setWifiOnly(bool v) async {
+    _wifiOnly = v;
+    await _persistConfig();
+    if (v) {
+      _watchNetwork();
+    } else {
+      await _netSub?.cancel();
+      _netSub = null;
+    }
+    notifyListeners();
+    if (_enabled) unawaited(syncNow()); // turning it off resumes a held sync
+  }
+
+  // Follow Wi-Fi ↔ mobile data: stop a running sync when Wi-Fi drops, resume
+  // a held one as soon as Wi-Fi is back.
+  void _watchNetwork() {
+    if (!_phone || _netSub != null) return;
+    _netSub = _network.mobileDataOnlyChanges.listen((mobileOnly) {
+      final wasHeld = _heldForWifi;
+      _onMobileData = mobileOnly;
+      if (_heldForWifi && _syncing) _log2('Wi-Fi lost — pausing sync (Wi-Fi only)');
+      if (wasHeld && !_heldForWifi && _enabled) unawaited(_runSync());
+    });
+  }
 
   String? _folder;
   String? _remoteParentId; // null → drive root
@@ -132,6 +192,8 @@ class DriveSyncService extends ChangeNotifier {
     _periodic = prefs.getBool(_pk('periodic')) ?? false;
     _intervalSeconds = prefs.getInt(_pk('interval')) ?? 30;
     _excluded = {...?prefs.getStringList(_pk('excluded'))};
+    _wifiOnly = prefs.getBool(_pk('wifiOnly')) ?? false;
+    if (_wifiOnly) _watchNetwork();
     await _restoreFolderAccess();
     if (_folder != null) {
       await _reanchorMobileFolder(); // fix stale app-container paths (see below)
@@ -204,6 +266,7 @@ class DriveSyncService extends ChangeNotifier {
     await prefs.setBool(_pk('periodic'), _periodic);
     await prefs.setInt(_pk('interval'), _intervalSeconds);
     await prefs.setStringList(_pk('excluded'), _excluded.toList()..sort());
+    await prefs.setBool(_pk('wifiOnly'), _wifiOnly);
   }
 
   Future<void> setFolder(String path, {String? remoteParentId}) async {
@@ -320,7 +383,23 @@ class DriveSyncService extends ChangeNotifier {
 
   Future<void> _runSync() async {
     if (_syncing || _folder == null) return;
-    _syncing = true;
+    _syncing = true; // claimed before the network check, so no second run slips in
+    if (_phone && _wifiOnly) {
+      try {
+        _onMobileData = await _network.mobileDataOnly();
+      } catch (_) {
+        _onMobileData = false; // can't tell: don't block
+      }
+      if (_onMobileData) {
+        if (!_waitingForWifi) _log2('on mobile data — waiting for Wi-Fi (sync is set to Wi-Fi only)');
+        _waitingForWifi = true;
+        _status = 'Waiting for Wi-Fi';
+        _syncing = false;
+        notifyListeners();
+        return;
+      }
+    }
+    _waitingForWifi = false;
     _downloaded = _uploaded = _deleted = _errors = 0;
     _status = 'Syncing…';
     notifyListeners();
@@ -359,6 +438,10 @@ class DriveSyncService extends ChangeNotifier {
         _log2('${actions.length} change(s) to apply');
         for (final a in actions) {
           if (!_enabled && _timer == null) break; // stopped mid-run
+          if (_heldForWifi) { // Wi-Fi dropped mid-run: finish on Wi-Fi
+            _waitingForWifi = true;
+            break;
+          }
           await _apply(a);
         }
       }
@@ -372,7 +455,9 @@ class DriveSyncService extends ChangeNotifier {
       if (_uploaded > 0) parts.add('$_uploaded up');
       if (_deleted > 0) parts.add('$_deleted removed');
       if (_errors > 0) parts.add('$_errors errors');
-      _status = parts.isEmpty ? 'Up to date' : 'Synced: ${parts.join(', ')}';
+      _status = _waitingForWifi
+          ? 'Paused: waiting for Wi-Fi'
+          : parts.isEmpty ? 'Up to date' : 'Synced: ${parts.join(', ')}';
       _log2('done: ${parts.isEmpty ? 'up to date' : parts.join(', ')}');
     } catch (e) {
       _log2('SYNC ERROR: $e'); // full detail stays in the Monitor log for debugging
@@ -593,6 +678,7 @@ class DriveSyncService extends ChangeNotifier {
   @override
   void dispose() {
     _timer?.cancel();
+    _netSub?.cancel();
     _stopWatcher();
     super.dispose();
   }

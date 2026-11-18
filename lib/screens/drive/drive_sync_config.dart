@@ -1,5 +1,6 @@
 // drive_sync_config.dart — sync options: who wins on conflict, which direction
-// files flow, and the schedule (immediate vs periodic + interval).
+// files flow, the schedule (immediate vs periodic + interval) and, on phones,
+// whether sync may use cellular data.
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -104,6 +105,34 @@ class DriveSyncConfig extends StatelessWidget {
               const Padding(padding: EdgeInsets.only(top: 8), child: Text('Syncs the moment a file changes, with a 30-second safety check.', style: TextStyle(fontSize: 11, color: AppColors.muted))),
           ]),
           const SizedBox(height: 16),
+
+          // ── Network (phones) ──
+          if (sync.supportsWifiOnly) ...[
+            _card('Sync Over', Icons.wifi, [
+              const Text('Which connections sync may use.', style: TextStyle(fontSize: 13, color: AppColors.body)),
+              const SizedBox(height: 12),
+              _dropdown<bool>(
+                value: sync.wifiOnly,
+                items: const {
+                  false: 'Wi-Fi and cellular data',
+                  true: 'Wi-Fi only',
+                },
+                onChanged: (v) => sync.setWifiOnly(v),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  sync.wifiOnly
+                      ? (sync.waitingForWifi
+                          ? 'On cellular data now: sync is paused and resumes on its own when you’re back on Wi-Fi.'
+                          : 'On cellular data, sync pauses and resumes on its own when you’re back on Wi-Fi.')
+                      : 'Sync uses cellular data when there’s no Wi-Fi. Your carrier’s data charges may apply.',
+                  style: const TextStyle(fontSize: 11, color: AppColors.muted),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 16),
+          ],
 
           // ── Maintenance ──
           _card('Maintenance', Icons.build_outlined, [
