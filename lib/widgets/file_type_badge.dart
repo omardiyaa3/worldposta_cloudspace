@@ -1,5 +1,8 @@
+import 'dart:io' show File;
+
 import 'package:flutter/material.dart';
 import '../config/theme.dart';
+import '../services/drive/form_icon_cache.dart';
 
 class FileTypeBadge extends StatelessWidget {
   final String extension;
@@ -67,8 +70,9 @@ class FileIcon extends StatelessWidget {
   }
 }
 
-/// Posta Form's mark: three form fields in the WorldPosta colours (deep navy,
-/// teal, lime), on the same tinted tile as the other file badges.
+/// Posta Form's icon: the one Posta Form serves (FormIconCache — a new logo
+/// needs no app update), else the built-in mark: three form fields in the
+/// WorldPosta colours (deep navy, teal, lime) on a tinted tile.
 class FormFileIcon extends StatelessWidget {
   final double size;
   const FormFileIcon({super.key, this.size = 32});
@@ -79,6 +83,20 @@ class FormFileIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    FormIconCache.load();
+    return ValueListenableBuilder<File?>(
+      valueListenable: FormIconCache.file,
+      builder: (context, f, _) => f == null
+          ? _builtIn()
+          : ClipRRect(
+              borderRadius: BorderRadius.circular(size * 0.19),
+              child: Image.file(f, width: size, height: size, fit: BoxFit.contain,
+                  filterQuality: FilterQuality.medium, errorBuilder: (_, __, ___) => _builtIn()),
+            ),
+    );
+  }
+
+  Widget _builtIn() {
     final w = size * 0.62, h = size * 0.15, gap = size * 0.06;
     Widget bar(Color c, double indent) => Padding(
           padding: EdgeInsets.only(left: indent),

@@ -8,6 +8,8 @@
 // Pure Dart (http only) so it is unit-testable against a live backend without
 // Flutter.
 
+import 'dart:async';
+import 'form_icon_cache.dart';
 import 'dart:typed_data';
 import '../../models/drive_file.dart';
 import 'drive_client.dart';
@@ -862,6 +864,8 @@ class DriveApi {
     try {
       final data = await _c.get('/api/v1/forms/enabled');
       _formsEnabled = (data as Map?)?['enabled'] == true;
+      // The form icon comes from Posta Form (cached), so a new logo needs no app update.
+      if (_formsEnabled!) unawaited(FormIconCache.refresh(data?['icon_url'] as String?));
     } catch (_) {
       return false; // not cached: try again next time
     }
