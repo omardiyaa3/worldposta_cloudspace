@@ -569,14 +569,35 @@ class DriveApi {
 
   // ── browse ────────────────────────────────────────────────────────────────
 
-  /// List a folder's children. [parentId] null → drive root.
-  Future<List<DriveFile>> listFiles({String? parentId, int limit = 200, int offset = 0}) async {
-    final data = await _c.get('/api/v1/files', query: {
-      'parent': parentId ?? 'root',
-      'limit': limit,
-      'offset': offset,
-    });
-    return _items(data);
+  /// The server returns at most this many items per call (its cap is 500).
+  static const listPageSize = 500;
+
+  /// ALL of a folder's children ([parentId] null → drive root), fetched page by
+  /// page. A single call returns at most [listPageSize] items, so reading only
+  /// the first page hid the rest of a big folder — in browsing, and in sync,
+  /// where a file past the cut-off looked deleted on the server. If any page
+  /// fails the whole call throws: callers never get (or act on) half a folder.
+  Future<List<DriveFile>> listFiles({String? parentId}) async {
+    final all = <DriveFile>[];
+    final seen = <String>{};
+    for (var offset = 0;; offset += listPageSize) {
+      final page = _items(await _c.get('/api/v1/files', query: {
+        'parent': parentId ?? 'root',
+        'limit': listPageSize,
+        'offset': offset,
+      }));
+      var added = 0;
+      for (final f in page) {
+        // An item added/removed between pages shifts offsets: never list one twice.
+        if (seen.add(f.id)) {
+          all.add(f);
+          added++;
+        }
+      }
+      // Last page — or a server that ignores offset (no new items): stop.
+      if (page.length < listPageSize || added == 0) break;
+    }
+    return all;
   }
 
   /// Breadcrumb ancestry for an item (root-visible ancestor → item).

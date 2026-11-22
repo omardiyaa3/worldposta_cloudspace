@@ -53,7 +53,7 @@ class _DriveSyncFoldersState extends State<DriveSyncFolders> {
   }
 
   Future<List<_Node>> _children(String? parentId, String prefix, int depth) async {
-    final items = await _api.listFiles(parentId: parentId, limit: 1000);
+    final items = await _api.listFiles(parentId: parentId);
     final folders = items.where((f) => f.isDirectory && !f.name.startsWith('.')).toList()
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     return [for (final f in folders) _Node(f, prefix.isEmpty ? f.name : '$prefix/${f.name}', depth)];

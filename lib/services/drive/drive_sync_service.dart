@@ -504,7 +504,7 @@ class DriveSyncService extends ChangeNotifier {
   Future<Map<String, DriveFile>> _scanRemote() async {
     final out = <String, DriveFile>{};
     Future<void> walk(String? parentId, String prefix) async {
-      final items = await api.listFiles(parentId: parentId, limit: 1000);
+      final items = await api.listFiles(parentId: parentId);
       for (final f in items) {
         if (_ignoredName(f.name)) continue; // don't sync Office lock files / OS junk
         final rel = prefix.isEmpty ? f.name : '$prefix/${f.name}';
@@ -525,7 +525,7 @@ class DriveSyncService extends ChangeNotifier {
     if (parts.length == 1) return _remoteParentId;
     String? parent = _remoteParentId;
     for (var i = 0; i < parts.length - 1; i++) {
-      final items = await api.listFiles(parentId: parent, limit: 1000);
+      final items = await api.listFiles(parentId: parent);
       final dir = items.where((f) => f.isDirectory && f.name == parts[i]).cast<DriveFile?>().firstWhere((_) => true, orElse: () => null);
       if (dir == null) return parent; // shouldn't happen (dirs created first)
       parent = dir.id;
@@ -611,7 +611,7 @@ class DriveSyncService extends ChangeNotifier {
             DriveFile? committed;
             for (var i = 0; i < 10 && committed == null; i++) {
               await Future<void>.delayed(const Duration(milliseconds: 400));
-              final items = await api.listFiles(parentId: parent, limit: 1000);
+              final items = await api.listFiles(parentId: parent);
               committed = items.where((f) => f.name == name && !f.isDirectory).cast<DriveFile?>().firstWhere((_) => true, orElse: () => null);
             }
             if (committed == null) {
