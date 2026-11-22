@@ -12,10 +12,13 @@
 // to Posta Drive are handled here — "Share in Posta Drive" closes the form and
 // opens the app's own share sheet; any other Drive link just closes the form.
 
-import 'dart:io' show Platform;
+import 'dart:io' show File, Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as inapp;
+import 'package:http/http.dart' as http;
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -55,6 +58,9 @@ class _DriveFormScreenState extends State<DriveFormScreen> {
   bool get _useBrowser => Platform.isWindows;
 
   static final _driveFile = RegExp(r'^/file/([0-9a-fA-F-]{36})$');
+  // Posta Form's downloads: the form definition (Export) and the responses CSV.
+  static final _download = RegExp(r'^/api/v1/forms/[0-9a-fA-F-]{36}/(definition|responses/export)$');
+  bool _downloading = false;
 
   @override
   void initState() {
@@ -97,6 +103,10 @@ class _DriveFormScreenState extends State<DriveFormScreen> {
   inapp.NavigationActionPolicy _route(inapp.WebUri? u) {
     if (u == null || (!u.isScheme('http') && !u.isScheme('https'))) return inapp.NavigationActionPolicy.ALLOW;
     final formsHost = _url == null ? null : Uri.tryParse(_url!)?.host;
+    if (formsHost != null && u.host == formsHost && _download.hasMatch(u.path)) {
+      _saveDownload(u); // a file, not a page: fetch it and hand it to the system viewer
+      return inapp.NavigationActionPolicy.CANCEL;
+    }
     if (formsHost == null || u.host == formsHost) return inapp.NavigationActionPolicy.ALLOW;
     final driveHost = Uri.tryParse(context.read<DriveAccountManager>().activeAccount?.serverUrl ?? '')?.host;
     if (u.host == driveHost) {
@@ -106,6 +116,35 @@ class _DriveFormScreenState extends State<DriveFormScreen> {
     }
     // Anything else (outside links) stays closed in the app (App Review 3.1.1).
     return inapp.NavigationActionPolicy.CANCEL;
+  }
+
+  /// Downloads a Posta Form file with this viewer's session (its cookies) and
+  /// opens it in the system viewer, which offers Share / Save to Files.
+  Future<void> _saveDownload(inapp.WebUri u) async {
+    if (_downloading) return;
+    setState(() => _downloading = true);
+    try {
+      final cookies = await inapp.CookieManager.instance().getCookies(url: u);
+      final res = await http.get(Uri.parse(u.toString()), headers: {
+        'Cookie': cookies.map((c) => '${c.name}=${c.value}').join('; '),
+      });
+      if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
+      final cd = res.headers['content-disposition'] ?? '';
+      final m = RegExp(r'filename="?([^";]+)"?').firstMatch(cd);
+      var name = m?.group(1) ?? (u.path.endsWith('/definition') ? 'form.json' : 'responses.csv');
+      name = name.replaceAll(RegExp(r'[/\\:*?"<>|]'), '_');
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/$name');
+      await file.writeAsBytes(res.bodyBytes, flush: true);
+      await OpenFilex.open(file.path);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not download: ${friendlyError(e)}'), backgroundColor: AppColors.filePdf));
+      }
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
   }
 
   @override
@@ -138,6 +177,7 @@ class _DriveFormScreenState extends State<DriveFormScreen> {
                           javaScriptEnabled: true,
                           transparentBackground: true,
                           useShouldOverrideUrlLoading: true,
+                          useOnDownloadStart: true,
                           applicationNameForUserAgent: 'PostaDriveApp',
                           // Keep this form's session to this screen.
                           incognito: false,
@@ -147,6 +187,7 @@ class _DriveFormScreenState extends State<DriveFormScreen> {
                           _route(action.request.url);
                           return false;
                         },
+                        onDownloadStartRequest: (controller, req) async => _saveDownload(req.url),
                         onTitleChanged: (controller, t) {
                           // Posta Form sets "<form title>" or "Posta Form — WorldPosta".
                           if (t != null && t.isNotEmpty && !t.startsWith('Posta Form') && mounted) setState(() => _title = t);
@@ -156,6 +197,8 @@ class _DriveFormScreenState extends State<DriveFormScreen> {
                         },
                       ),
                       if (_pageLoading) Container(color: AppColors.white, child: _busy('Loading…')),
+                      if (_downloading)
+                        const Positioned(left: 0, right: 0, top: 0, child: LinearProgressIndicator(minHeight: 3, color: AppColors.green700)),
                     ]),
     );
   }

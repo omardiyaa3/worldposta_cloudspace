@@ -1061,7 +1061,8 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
           const SizedBox(width: 8),
           IconButton(icon: const Icon(Icons.upload_file, size: 20, color: AppColors.green800), tooltip: 'Upload', onPressed: _busy ? null : _upload),
           IconButton(icon: const Icon(Icons.create_new_folder_outlined, size: 20, color: AppColors.green800), tooltip: 'New folder', onPressed: _createFolder),
-          IconButton(icon: const Icon(Icons.note_add_outlined, size: 20, color: AppColors.green800), tooltip: 'New file', onPressed: _createFile),
+          // One "New" for everything (Document, Spreadsheet, Presentation, Form, …).
+          IconButton(icon: const Icon(Icons.add_circle_outline, size: 22, color: AppColors.green800), tooltip: 'New', onPressed: _showNewMenu),
         ],
       ]),
       ]),
