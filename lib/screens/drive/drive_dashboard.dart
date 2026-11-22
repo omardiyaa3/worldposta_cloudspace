@@ -10,6 +10,7 @@ import '../../config/theme.dart';
 import '../../models/drive_file.dart';
 import '../../services/drive/drive_account_manager.dart';
 import '../../services/drive/drive_cache.dart';
+import '../../widgets/file_type_badge.dart';
 import 'drive_open_file.dart';
 
 class DriveDashboard extends StatelessWidget {
@@ -147,12 +148,12 @@ class DriveDashboard extends StatelessWidget {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Row(children: [
-                      const Icon(Icons.insert_drive_file_outlined, size: 28, color: AppColors.azure47),
+                      FileIcon(extension: f.extension, isDirectory: f.isDirectory, mimeType: f.mimeType, size: 28),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Text(f.name, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.heading), overflow: TextOverflow.ellipsis),
-                          Text('${f.updatedAt != null ? DateFormat('MMM d, y').format(f.updatedAt!.toLocal()) : ''}  ${f.sizeFormatted}',
+                          Text('${f.updatedAt != null ? DateFormat('MMM d, y').format(f.updatedAt!.toLocal()) : ''}  ${f.isPostaForm ? 'Form' : f.sizeFormatted}',
                               style: const TextStyle(fontSize: 12, color: AppColors.muted)),
                         ]),
                       ),

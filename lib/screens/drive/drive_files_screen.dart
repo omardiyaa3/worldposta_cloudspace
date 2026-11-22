@@ -104,43 +104,87 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
     super.initState();
     _load();
     _loadPinned();
+    _api.formsEnabled().then((on) { if (mounted && on != _formsOn) setState(() => _formsOn = on); });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       widget.onRefreshReady?.call(_refresh);
       widget.onNewMenuReady?.call(_showNewMenu);
     });
   }
 
-  /// The "New" menu (Upload / New Folder / New File) — shared by the header
-  /// buttons and the sidebar "New" button. Acts on the current folder, so it's
-  /// blocked when you can't write there (e.g. a view-only shared folder).
+  /// Whether this Drive offers Posta Form (the "Form" tile in New).
+  bool _formsOn = false;
+
+  /// The "New" menu — shared by the header buttons and the sidebar "New"
+  /// button: a tidy grid (Upload, Folder, then Document / Spreadsheet /
+  /// Presentation / Form) plus "Other file…" for text and Markdown. Acts on
+  /// the current folder, so it's blocked when you can't write there.
   void _showNewMenu() {
     if (!_canCreateHere) {
       _snack('You don\'t have permission to add items in this folder.', ok: false);
       return;
     }
+    void go(BuildContext ctx, VoidCallback fn) { Navigator.pop(ctx); fn(); }
     showModalBottomSheet(
       context: context,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      showDragHandle: true,
+      backgroundColor: AppColors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(
-            leading: const Icon(Icons.upload_file, color: AppColors.green700),
-            title: const Text('Upload File'),
-            onTap: () { Navigator.pop(ctx); _upload(); },
-          ),
-          ListTile(
-            leading: const Icon(Icons.create_new_folder_outlined, color: AppColors.green700),
-            title: const Text('New Folder'),
-            onTap: () { Navigator.pop(ctx); _createFolder(); },
-          ),
-          ListTile(
-            leading: const Icon(Icons.note_add_outlined, color: AppColors.green700),
-            title: const Text('New File'),
-            onTap: () { Navigator.pop(ctx); _createFile(); },
-          ),
-        ]),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('New', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.heading)),
+            const SizedBox(height: 14),
+            _NewGrid(children: [
+              _NewTile(icon: const Icon(Icons.upload_rounded, color: AppColors.green800, size: 26), tint: AppColors.green700, label: 'Upload', onTap: () => go(ctx, _upload)),
+              _NewTile(icon: const Icon(Icons.create_new_folder_rounded, color: AppColors.green800, size: 26), tint: AppColors.green700, label: 'Folder', onTap: () => go(ctx, _createFolder)),
+            ]),
+            const SizedBox(height: 18),
+            const Text('Create', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.muted)),
+            const SizedBox(height: 10),
+            _NewGrid(children: [
+              _NewTile(icon: FileTypeBadge(extension: 'docx', size: 30), tint: getFileTypeColor('docx'), label: 'Document', onTap: () => go(ctx, () => _createOffice('docx', 'Document'))),
+              _NewTile(icon: FileTypeBadge(extension: 'xlsx', size: 30), tint: getFileTypeColor('xlsx'), label: 'Spreadsheet', onTap: () => go(ctx, () => _createOffice('xlsx', 'Spreadsheet'))),
+              _NewTile(icon: FileTypeBadge(extension: 'pptx', size: 30), tint: getFileTypeColor('pptx'), label: 'Presentation', onTap: () => go(ctx, () => _createOffice('pptx', 'Presentation'))),
+              if (_formsOn)
+                _NewTile(icon: const FormFileIcon(size: 30), tint: FormFileIcon.lime, label: 'Form', onTap: () => go(ctx, _createForm)),
+            ]),
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => go(ctx, _createFile),
+                icon: const Icon(Icons.note_add_outlined, size: 18),
+                label: const Text('Other file…'),
+                style: TextButton.styleFrom(foregroundColor: AppColors.muted, padding: const EdgeInsets.symmetric(horizontal: 4)),
+              ),
+            ),
+          ]),
+        ),
       ),
     );
+  }
+
+  /// New Document / Spreadsheet / Presentation: ask for a name, create, open.
+  Future<void> _createOffice(String kind, String label) async {
+    final name = (await _promptName('New ${label.toLowerCase()}', 'Name', initial: 'Untitled ${label.toLowerCase()}'))?.trim();
+    if (name == null || name.isEmpty) return;
+    try {
+      final f = await _api.createFile(kind, name: name, parentId: _parentId);
+      _cache.clearFolderCache(_parentId);
+      await _load();
+      if (mounted) _open(f);
+    } catch (e) {
+      _snack('Failed: ${_friendly(e)}', ok: false);
+    }
+  }
+
+  /// New Form: Posta Form's chooser (blank or a template) for this folder,
+  /// inside the app; the list refreshes when you come back.
+  Future<void> _createForm() async {
+    await openDriveForm(context, parentId: _parentId);
+    _cache.clearFolderCache(_parentId);
+    await _load();
   }
 
   String _friendly(Object e) => friendlyError(e);
@@ -470,7 +514,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
   }
 
   Future<void> _bulkDownload() async {
-    final sel = _selectedFiles.where((f) => !f.isDirectory).toList();
+    final sel = _selectedFiles.where((f) => !f.isDirectory && !f.isPostaForm).toList();
     setState(() => _selected.clear());
     for (final f in sel) {
       await _download(f);
@@ -1149,7 +1193,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
               Icon(selected ? Icons.check_circle : Icons.radio_button_unchecked, size: 22, color: selected ? AppColors.green700 : AppColors.muted),
               const SizedBox(width: 10),
             ],
-            FileIcon(extension: f.extension, isDirectory: f.isDirectory, size: 32),
+            FileIcon(extension: f.extension, isDirectory: f.isDirectory, mimeType: f.mimeType, size: 32),
             const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1166,7 +1210,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
                     ? 'Deleted ${DateFormat('MMM d, y').format(f.deletedAt!.toLocal())}'
                     : f.isDirectory
                         ? (f.updatedAt != null ? DateFormat('MMM d, y').format(f.updatedAt!.toLocal()) : '')
-                        : '${f.sizeFormatted}${f.updatedAt != null ? '  ·  ${DateFormat('MMM d, y').format(f.updatedAt!.toLocal())}' : ''}',
+                        : '${f.isPostaForm ? 'Form' : f.sizeFormatted}${f.updatedAt != null ? '  ·  ${DateFormat('MMM d, y').format(f.updatedAt!.toLocal())}' : ''}',
                 style: const TextStyle(fontSize: 11, color: AppColors.muted),
                 ),
               ]),
@@ -1214,7 +1258,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
         ]
       : [
           if (!f.isDirectory) const PopupMenuItem(value: 'open', child: Row(children: [Icon(Icons.open_in_new, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Open')])),
-          if (!f.isDirectory) const PopupMenuItem(value: 'download', child: Row(children: [Icon(Icons.download, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Download')])),
+          if (!f.isDirectory && !f.isPostaForm) const PopupMenuItem(value: 'download', child: Row(children: [Icon(Icons.download, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Download')])),
           if (_canManage(f)) const PopupMenuItem(value: 'share', child: Row(children: [Icon(Icons.share, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Share')])),
           PopupMenuItem(value: 'star', child: Row(children: [Icon(f.isStarred ? Icons.star : Icons.star_outline, size: 16, color: f.isStarred ? AppColors.fileSketch : AppColors.body), const SizedBox(width: 8), Text(f.isStarred ? 'Unstar' : 'Star')])),
           PopupMenuItem(value: 'pin', child: Row(children: [Icon(_pinnedIds.contains(f.id) ? Icons.push_pin : Icons.push_pin_outlined, size: 16, color: AppColors.body), const SizedBox(width: 8), Text(_pinnedIds.contains(f.id) ? 'Unpin' : 'Pin')])),
@@ -1222,17 +1266,17 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
           // would change the original, so a shortcut only offers "Remove shortcut".
           if (_canWrite(f) && f.shortcutId == null) const PopupMenuItem(value: 'rename', child: Row(children: [Icon(Icons.edit, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Rename')])),
           if (_canWrite(f) && f.shortcutId == null) const PopupMenuItem(value: 'move', child: Row(children: [Icon(Icons.drive_file_move_outline, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Move to…')])),
-          if (!f.isDirectory) const PopupMenuItem(value: 'copy', child: Row(children: [Icon(Icons.copy_all_outlined, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Make a copy')])),
+          if (!f.isDirectory && !f.isPostaForm) const PopupMenuItem(value: 'copy', child: Row(children: [Icon(Icons.copy_all_outlined, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Make a copy')])),
           if (f.shortcutId == null) const PopupMenuItem(value: 'shortcut', child: Row(children: [Icon(Icons.shortcut, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Add shortcut to My Drive')])),
           if (_canWrite(f)) const PopupMenuItem(value: 'tags', child: Row(children: [Icon(Icons.sell_outlined, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Tags…')])),
-          if (!f.isDirectory) ...[
+          if (!f.isDirectory && !f.isPostaForm) ...[
             const PopupMenuDivider(),
             const PopupMenuItem(value: 'email', child: Row(children: [Icon(Icons.email_outlined, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Send by email…')])),
             if (driveExportTargetsFor(f).isNotEmpty) const PopupMenuItem(value: 'export', child: Row(children: [Icon(Icons.ios_share, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Export as…')])),
             if (canPrintDriveFile(f)) const PopupMenuItem(value: 'print', child: Row(children: [Icon(Icons.print_outlined, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Print…')])),
           ],
           const PopupMenuDivider(),
-          if (!f.isDirectory) const PopupMenuItem(value: 'versions', child: Row(children: [Icon(Icons.history, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Version history')])),
+          if (!f.isDirectory && !f.isPostaForm) const PopupMenuItem(value: 'versions', child: Row(children: [Icon(Icons.history, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Version history')])),
           const PopupMenuItem(value: 'comments', child: Row(children: [Icon(Icons.comment_outlined, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Comments')])),
           const PopupMenuItem(value: 'activity', child: Row(children: [Icon(Icons.history_toggle_off, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Activity')])),
           if (_canManage(f)) const PopupMenuItem(value: 'expiration', child: Row(children: [Icon(Icons.event_busy, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Set expiration…')])),
@@ -1363,6 +1407,58 @@ class _MovePickerState extends State<_MovePicker> {
           style: ElevatedButton.styleFrom(backgroundColor: AppColors.green800, foregroundColor: AppColors.white),
         ),
       ],
+    );
+  }
+}
+
+/// Rows of up to three equal tiles for the New menu.
+class _NewGrid extends StatelessWidget {
+  final List<Widget> children;
+  const _NewGrid({required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = <Widget>[];
+    for (var i = 0; i < children.length; i += 3) {
+      final row = children.sublist(i, i + 3 > children.length ? children.length : i + 3);
+      rows.add(Row(children: [
+        for (var j = 0; j < 3; j++) ...[
+          if (j > 0) const SizedBox(width: 10),
+          Expanded(child: j < row.length ? row[j] : const SizedBox()),
+        ],
+      ]));
+      if (i + 3 < children.length) rows.add(const SizedBox(height: 10));
+    }
+    return Column(children: rows);
+  }
+}
+
+/// One New-menu tile: a tinted rounded card with the item's icon and label.
+class _NewTile extends StatelessWidget {
+  final Widget icon;
+  final Color tint;
+  final String label;
+  final VoidCallback onTap;
+  const _NewTile({required this.icon, required this.tint, required this.label, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: tint.withValues(alpha: 0.07),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            SizedBox(height: 32, child: Center(child: icon)),
+            const SizedBox(height: 8),
+            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.heading)),
+          ]),
+        ),
+      ),
     );
   }
 }

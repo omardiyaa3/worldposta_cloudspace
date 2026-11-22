@@ -27,6 +27,10 @@ extension DriveRoleX on DriveRole {
   }
 }
 
+
+/// MIME type of a Posta Form form's Drive item.
+const String postaFormMime = 'application/vnd.worldposta.form';
+
 class DriveFile {
   // ── always present ────────────────────────────────────────────────────────
   final String id;
@@ -161,6 +165,10 @@ class DriveFile {
   }
 
   bool get isInfected => scanStatus == 'infected' || scanStatus == 'blocked';
+
+  /// A Posta Form form kept in Drive (like Google Forms in Google Drive): it
+  /// opens in Posta Form, not as a file.
+  bool get isPostaForm => !isDirectory && mimeType == postaFormMime;
 
   /// Server never grants edit on a legal-held item; default permissive when the
   /// field is absent (owner-listing endpoints omit it).

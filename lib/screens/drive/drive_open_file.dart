@@ -11,7 +11,9 @@ import '../../models/drive_file.dart';
 import '../../services/drive/drive_account_manager.dart';
 import '../../services/drive/drive_cache.dart';
 import 'drive_file_preview.dart';
+import 'drive_form_screen.dart';
 import 'drive_office_editor.dart';
+import 'drive_share_sheet.dart';
 
 const Set<String> driveOfficeExtensions = {
   'docx', 'docm', 'doc', 'dotx', 'dotm', 'dot', 'odt', 'rtf',
@@ -25,6 +27,7 @@ bool isDriveOfficeFile(DriveFile f) => !f.isDirectory && driveOfficeExtensions.c
 /// Offline, Office files open in the preview too, which shows the copy kept on
 /// this device (the editor needs a connection).
 Future<void> openDriveFile(BuildContext context, DriveFile f) {
+  if (f.isPostaForm) return openDriveForm(context, file: f);
   DriveCache? cache;
   try {
     cache = context.read<DriveCache>();
@@ -50,4 +53,20 @@ void _keepCopy(BuildContext context, DriveCache cache, DriveFile f) {
       await cache.refreshKeptIds();
     } catch (_) {/* best effort */}
   }());
+}
+
+/// Opens a Posta Form form (or, with no [file], the New form chooser for folder
+/// [parentId]) inside the app. When the form's "Share in Posta Drive" was
+/// tapped, the app's share sheet opens for it afterwards.
+Future<void> openDriveForm(BuildContext context, {DriveFile? file, String? parentId}) async {
+  final api = context.read<DriveAccountManager>().activeApi;
+  final res = await Navigator.of(context).push<DriveFormResult>(MaterialPageRoute(
+    builder: (_) => DriveFormScreen(file: file, parentId: parentId),
+  ));
+  final id = res?.shareFileId;
+  if (id == null || api == null || !context.mounted) return;
+  try {
+    final target = (file != null && file.id == id) ? file : await api.fileDetail(id);
+    if (context.mounted) await showDriveShareSheet(context, target);
+  } catch (_) {/* item gone or no access: nothing to share */}
 }

@@ -92,7 +92,7 @@ class _DriveSearchResultsState extends State<DriveSearchResults> {
             final h = _hits[i];
             final ext = h.name.contains('.') ? h.name.split('.').last : '';
             return ListTile(
-              leading: FileIcon(extension: ext, isDirectory: h.isDirectory, size: 32),
+              leading: FileIcon(extension: ext, isDirectory: h.isDirectory, mimeType: h.mimeType, size: 32),
               title: Text(h.name, overflow: TextOverflow.ellipsis),
               subtitle: h.snippet.isNotEmpty ? Text(h.snippet, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)) : null,
               onTap: () => _open(h),
@@ -178,7 +178,7 @@ class _DriveSearchScreenState extends State<DriveSearchScreen> {
                         final h = _hits[i];
                         final ext = h.name.contains('.') ? h.name.split('.').last : '';
                         return ListTile(
-                          leading: FileIcon(extension: ext, isDirectory: h.isDirectory, size: 32),
+                          leading: FileIcon(extension: ext, isDirectory: h.isDirectory, mimeType: h.mimeType, size: 32),
                           title: Text(h.name, overflow: TextOverflow.ellipsis),
                           subtitle: h.snippet.isNotEmpty ? Text(h.snippet, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)) : null,
                           onTap: () => _open(h),

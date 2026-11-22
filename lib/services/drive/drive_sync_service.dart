@@ -507,6 +507,7 @@ class DriveSyncService extends ChangeNotifier {
       final items = await api.listFiles(parentId: parentId);
       for (final f in items) {
         if (_ignoredName(f.name)) continue; // don't sync Office lock files / OS junk
+        if (f.isPostaForm) continue; // forms open in Posta Form; there is no file to sync
         final rel = prefix.isEmpty ? f.name : '$prefix/${f.name}';
         out[rel] = f;
         if (f.isDirectory && !isExcludedPath(rel, _excluded)) await walk(f.id, rel); // not inside unsynced folders

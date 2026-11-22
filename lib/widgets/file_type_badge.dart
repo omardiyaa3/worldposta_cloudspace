@@ -42,6 +42,7 @@ class FileIcon extends StatelessWidget {
   final bool isDirectory;
   final Color? folderColor;
   final double size;
+  final String? mimeType;
 
   const FileIcon({
     super.key,
@@ -49,6 +50,7 @@ class FileIcon extends StatelessWidget {
     this.isDirectory = false,
     this.folderColor,
     this.size = 40,
+    this.mimeType,
   });
 
   @override
@@ -60,6 +62,44 @@ class FileIcon extends StatelessWidget {
         color: folderColor ?? AppColors.green800,
       );
     }
+    if (mimeType == 'application/vnd.worldposta.form') return FormFileIcon(size: size);
     return FileTypeBadge(extension: extension, size: size);
+  }
+}
+
+/// Posta Form's mark: three form fields in the WorldPosta colours (deep navy,
+/// teal, lime), on the same tinted tile as the other file badges.
+class FormFileIcon extends StatelessWidget {
+  final double size;
+  const FormFileIcon({super.key, this.size = 32});
+
+  static const navy = Color(0xFF283F51);
+  static const teal = Color(0xFF4B7561);
+  static const lime = Color(0xFF84B14A);
+
+  @override
+  Widget build(BuildContext context) {
+    final w = size * 0.62, h = size * 0.15, gap = size * 0.06;
+    Widget bar(Color c, double indent) => Padding(
+          padding: EdgeInsets.only(left: indent),
+          child: Container(
+            width: w, height: h,
+            decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(h)),
+            alignment: Alignment.centerLeft,
+            padding: EdgeInsets.only(left: h * 0.3),
+            child: Container(width: h * 0.42, height: h * 0.42, decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle)),
+          ),
+        );
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(color: lime.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(6)),
+      padding: EdgeInsets.symmetric(horizontal: size * 0.1),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [bar(navy, 0), SizedBox(height: gap), bar(teal, size * 0.06), SizedBox(height: gap), bar(lime, size * 0.12)],
+      ),
+    );
   }
 }

@@ -852,6 +852,32 @@ class DriveApi {
     return (url: m['url'] as String, canWrite: m['can_write'] == true);
   }
 
+  // ── Posta Form ──────────────────────────────────────────────────────────
+
+  bool? _formsEnabled;
+
+  /// Whether this Drive offers Posta Form (cached per session).
+  Future<bool> formsEnabled() async {
+    if (_formsEnabled != null) return _formsEnabled!;
+    try {
+      final data = await _c.get('/api/v1/forms/enabled');
+      _formsEnabled = (data as Map?)?['enabled'] == true;
+    } catch (_) {
+      return false; // not cached: try again next time
+    }
+    return _formsEnabled!;
+  }
+
+  /// A one-time URL (60 s) that opens Posta Form signed in as this user: the
+  /// form behind [fileId], or the New form chooser for folder [parentId].
+  Future<String> formsLaunchUrl({String? fileId, String? parentId}) async {
+    final data = await _c.post('/api/v1/forms/launch', body: {
+      if (fileId != null) 'file_id': fileId,
+      if (parentId != null) 'parent_id': parentId,
+    });
+    return (data as Map<String, dynamic>)['url'] as String;
+  }
+
   // ── comments ────────────────────────────────────────────────────────────
 
   Future<List<DriveComment>> listComments(String id) async {
