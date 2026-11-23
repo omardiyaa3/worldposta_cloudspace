@@ -78,6 +78,7 @@ flutter:
     enable-swift-package-manager: false
   assets:
     - assets/logo.png
+    - assets/posta_form_icon.png
   fonts:
     # The web app's fonts: Heebo (text) and Public Sans (headings), bundled so
     # they work offline. Both SIL Open Font License (Google Fonts).

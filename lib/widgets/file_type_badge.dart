@@ -96,28 +96,8 @@ class FormFileIcon extends StatelessWidget {
     );
   }
 
-  Widget _builtIn() {
-    final w = size * 0.62, h = size * 0.15, gap = size * 0.06;
-    Widget bar(Color c, double indent) => Padding(
-          padding: EdgeInsets.only(left: indent),
-          child: Container(
-            width: w, height: h,
-            decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(h)),
-            alignment: Alignment.centerLeft,
-            padding: EdgeInsets.only(left: h * 0.3),
-            child: Container(width: h * 0.42, height: h * 0.42, decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle)),
-          ),
-        );
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(color: lime.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(6)),
-      padding: EdgeInsets.symmetric(horizontal: size * 0.1),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [bar(navy, 0), SizedBox(height: gap), bar(teal, size * 0.06), SizedBox(height: gap), bar(lime, size * 0.12)],
-      ),
-    );
-  }
+  // Before the server's icon is downloaded (first launch, offline): the
+  // Posta Form mark bundled with the app.
+  Widget _builtIn() => Image.asset('assets/posta_form_icon.png',
+      width: size, height: size, fit: BoxFit.contain, filterQuality: FilterQuality.medium);
 }
