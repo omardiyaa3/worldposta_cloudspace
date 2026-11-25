@@ -19,6 +19,7 @@ import '../../config/theme.dart';
 import '../../models/drive_file.dart';
 import '../../services/drive/drive_account_manager.dart';
 import '../../services/drive/drive_client.dart';
+import 'drive_share_sheet.dart';
 
 class DriveOfficeEditor extends StatefulWidget {
   final DriveFile file;
@@ -181,6 +182,16 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
                         callback: (args) {
                           if (mounted) Navigator.of(context).maybePop();
                           return null;
+                        },
+                      );
+                      // The editor's Share button (wp-drive-share.js on the
+                      // server) asks for the app's own share sheet: true = shown.
+                      controller.addJavaScriptHandler(
+                        handlerName: 'officeShare',
+                        callback: (args) {
+                          if (!mounted) return false;
+                          showDriveShareSheet(context, widget.file);
+                          return true;
                         },
                       );
                     },

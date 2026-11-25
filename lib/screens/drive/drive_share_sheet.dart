@@ -97,7 +97,7 @@ class _DriveShareSheetState extends State<DriveShareSheet> {
     try {
       final r = await Future.wait([
         _api.listPermissions(widget.file.id),
-        _api.listShares(),
+        _api.listShares(resourceId: widget.file.id),
         _api.searchUsers('', limit: 200), // all tenant users
       ]);
       if (mounted) {

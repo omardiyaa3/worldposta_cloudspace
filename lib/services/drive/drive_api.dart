@@ -690,8 +690,10 @@ class DriveApi {
 
   // ── sharing (public links) ───────────────────────────────────────────────
 
-  Future<List<DriveShare>> listShares() async {
-    final data = await _c.get('/api/v1/shares');
+  /// Active public links; [resourceId] limits them to one item's links (the
+  /// share sheet) — listing the whole company's took seconds at big ones.
+  Future<List<DriveShare>> listShares({String? resourceId}) async {
+    final data = await _c.get('/api/v1/shares', query: resourceId == null ? null : {'resource_id': resourceId});
     final items = (data as Map?)?['items'] as List? ?? const [];
     return items.map((e) => DriveShare.fromJson(e as Map<String, dynamic>)).toList();
   }
