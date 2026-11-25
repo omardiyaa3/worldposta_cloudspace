@@ -6,6 +6,8 @@
 // authorises the WOPI protocol calls, so no cookies are needed. Falls back to
 // opening the URL in the system browser (the URL is portable).
 
+import 'dart:collection';
+
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
@@ -150,9 +152,18 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
               ? _errorView()
               : _useBrowser
               ? _browserView()
-              : Stack(children: [
+              // SafeArea (bottom): the editor stops above the iPhone home bar, so
+              // its bottom toolbar can be tapped. window.__wpSafeArea tells the
+              // server's editor styles (wp-drive-share.js) not to add room there.
+              : SafeArea(top: false, child: Stack(children: [
                   inapp.InAppWebView(
                     initialUrlRequest: inapp.URLRequest(url: inapp.WebUri(_url!)),
+                    initialUserScripts: UnmodifiableListView<inapp.UserScript>([
+                      inapp.UserScript(
+                        source: 'window.__wpSafeArea = true;',
+                        injectionTime: inapp.UserScriptInjectionTime.AT_DOCUMENT_START,
+                      ),
+                    ]),
                     initialSettings: inapp.InAppWebViewSettings(
                       javaScriptEnabled: true,
                       javaScriptCanOpenWindowsAutomatically: true,
@@ -189,7 +200,7 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
                         Text('Loading editor…', style: TextStyle(color: AppColors.body, fontSize: 14)),
                       ])),
                     ),
-                ]),
+                ])),
     );
   }
 
