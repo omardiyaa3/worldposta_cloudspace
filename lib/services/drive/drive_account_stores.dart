@@ -1,6 +1,6 @@
 // drive_account_stores.dart — concrete persistence for Drive accounts.
 //
-// Tokens → flutter_secure_storage (OS keystore). Account metadata + the active
+// Tokens → flutter_secure_storage (OS keystore) only. Account metadata + the active
 // pointer → SharedPreferences (non-secret only). Kept separate from the manager
 // so the manager stays unit-testable with in-memory fakes.
 
@@ -11,13 +11,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'drive_account.dart';
 
-/// Per-account token store backed by the OS keystore, with a prefs fallback for
-/// platforms/dev where secure storage is unavailable (mirrors the resilience of
-/// the old AuthService, but only ever stores tokens — never a password).
+/// Per-account token store backed by the OS keystore. There is deliberately
+/// no plaintext fallback: when the keystore can't be read the account has to
+/// sign in again, and when it can't be written signing in fails — a token never
+/// lands in SharedPreferences (which is a plain file, and on Android was part
+/// of the device backup). Builds up to 1.0.11 did fall back to prefs;
+/// [migrateFromPlainPrefs] moves any such token into the keystore (or drops
+/// it) at startup.
 class SecureTokenStore implements TokenStore {
   // macOS: the classic keychain. The data-protection keychain (the plugin's
   // default) needs a keychain-access-group entitlement + profile; without it
-  // every write failed and tokens silently fell back to prefs.
+  // every write failed.
   // The keychain entry's name is what macOS shows in its "wants to use your
   // confidential information stored in …" prompt, so it says "Posta Drive"
   // rather than the plugin's default "flutter_secure_storage_service".
@@ -29,24 +33,43 @@ class SecureTokenStore implements TokenStore {
   final FlutterSecureStorage _legacyMac = const FlutterSecureStorage(
     mOptions: MacOsOptions(useDataProtectionKeyChain: false),
   );
-  bool _useSecure = true;
 
-  String _key(String accountId) => 'drive_token_$accountId';
+  static const _prefix = 'drive_token_';
+  String _key(String accountId) => '$_prefix$accountId';
 
+  /// Moves tokens that older builds wrote to plain SharedPreferences into the
+  /// keystore, and removes every plaintext copy either way. Never throws.
+  Future<void> migrateFromPlainPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (final k in prefs.getKeys().where((k) => k.startsWith(_prefix)).toList()) {
+        final plain = prefs.getString(k);
+        try {
+          if (plain != null && plain.isNotEmpty && await _secure.read(key: k) == null) {
+            await _secure.write(key: k, value: plain);
+          }
+        } catch (e) {
+          debugPrint('SecureTokenStore: dropping a plaintext token (keystore unavailable): $e');
+        }
+        await prefs.remove(k);
+      }
+    } catch (e) {
+      debugPrint('SecureTokenStore: plaintext token migration failed: $e');
+    }
+  }
+
+  /// The account's token, or null — also when the keystore can't be read, so
+  /// that account signs in again.
   @override
   Future<String?> read(String accountId) async {
-    if (_useSecure) {
-      try {
-        final token = await _secure.read(key: _key(accountId));
-        if (token != null || !_isMac) return token;
-        return await _moveFromLegacy(accountId);
-      } catch (e) {
-        debugPrint('SecureTokenStore read fell back to prefs: $e');
-        _useSecure = false;
-      }
+    try {
+      final token = await _secure.read(key: _key(accountId));
+      if (token != null || !_isMac) return token;
+      return await _moveFromLegacy(accountId);
+    } catch (e) {
+      debugPrint('SecureTokenStore: keystore unreadable, sign in again: $e');
+      return null;
     }
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_key(accountId));
   }
 
   static bool get _isMac => !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
@@ -68,20 +91,10 @@ class SecureTokenStore implements TokenStore {
     }
   }
 
+  /// Throws when the keystore can't store the token: the sign-in then fails
+  /// with an error instead of keeping the token somewhere unprotected.
   @override
-  Future<void> write(String accountId, String token) async {
-    if (_useSecure) {
-      try {
-        await _secure.write(key: _key(accountId), value: token);
-        return;
-      } catch (e) {
-        debugPrint('SecureTokenStore write fell back to prefs: $e');
-        _useSecure = false;
-      }
-    }
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_key(accountId), token);
-  }
+  Future<void> write(String accountId, String token) => _secure.write(key: _key(accountId), value: token);
 
   @override
   Future<void> delete(String accountId) async {
@@ -93,8 +106,10 @@ class SecureTokenStore implements TokenStore {
         await _legacyMac.delete(key: _key(accountId));
       } catch (_) {}
     }
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_key(accountId));
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_key(accountId)); // a copy left by an older build
+    } catch (_) {}
   }
 }
 

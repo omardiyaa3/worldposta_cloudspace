@@ -73,7 +73,8 @@ class CloudSpaceApp extends StatefulWidget {
 }
 
 class _CloudSpaceAppState extends State<CloudSpaceApp> with TrayListener, WindowListener {
-  final _accountMgr = DriveAccountManager(tokens: SecureTokenStore(), meta: PrefsAccountMetaStore());
+  final _tokenStore = SecureTokenStore();
+  late final _accountMgr = DriveAccountManager(tokens: _tokenStore, meta: PrefsAccountMetaStore());
   DriveCache? _cache;
   DriveSyncService? _sync;
   String? _lastActiveId;
@@ -90,6 +91,7 @@ class _CloudSpaceAppState extends State<CloudSpaceApp> with TrayListener, Window
   }
 
   Future<void> _init() async {
+    await _tokenStore.migrateFromPlainPrefs(); // tokens older builds left in plain prefs
     await _accountMgr.init();
     _accountMgr.addListener(_onAuthChanged);
     unawaited(DriveFileLinks.instance.start()); // Drive file links open here

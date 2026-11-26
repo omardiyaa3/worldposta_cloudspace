@@ -122,13 +122,15 @@ class DriveAccountManager extends ChangeNotifier {
         isAdmin: me.isAdmin,
       );
 
+      // Store the token first: if the keystore refuses it, the sign-in fails
+      // and no half-added account is left behind.
+      await _tokens.write(account.id, token);
       if (existingIdx >= 0) {
         _accounts[existingIdx] = account;
       } else {
         _accounts.add(account);
       }
       _apis.remove(account.id); // force a fresh client with the new token
-      await _tokens.write(account.id, token);
       _activeId = account.id;
       await _persistMeta();
       notifyListeners();
