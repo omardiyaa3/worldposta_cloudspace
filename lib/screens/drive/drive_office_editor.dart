@@ -1,11 +1,14 @@
 // drive_office_editor.dart — edit Office files (docx/xlsx/pptx) in Collabora.
 //
-// Mirrors the Drive web app: POST /files/{id}/wopi-edit-url returns a single,
-// self-contained Collabora URL (WOPISrc + access_token embedded), which we load
-// in a webview just as the web app drops it into an <iframe>. The embedded token
-// authorises the WOPI protocol calls, so no cookies are needed. Falls back to
-// opening the URL in the system browser (the URL is portable).
+// Mirrors the Drive web app: POST /files/{id}/wopi-edit-url returns a
+// Collabora URL (WOPISrc + access_token). Like the web app, the token is not
+// loaded as part of a URL: a small page POSTs access_token/access_token_ttl to
+// the editor (office_launch.dart), so the 10-hour token stays out of history,
+// Referer headers and access logs. The token authorises the WOPI protocol
+// calls, so no cookies are needed. On Windows the same launch page opens in
+// the system browser.
 
+import 'dart:async';
 import 'dart:collection';
 
 import 'dart:io' show Platform;
@@ -17,8 +20,10 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../config/theme.dart';
 import '../../models/drive_file.dart';
+import '../../services/drive/account_temp_files.dart';
 import '../../services/drive/drive_account_manager.dart';
 import '../../services/drive/drive_client.dart';
+import '../../services/drive/office_launch.dart';
 import 'drive_share_sheet.dart';
 
 class DriveOfficeEditor extends StatefulWidget {
@@ -122,12 +127,35 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
   }
 
   Future<void> _openInBrowser() async {
-    if (_url == null) return;
+    final url = _url;
+    if (url == null) return;
     try {
-      await launchUrl(Uri.parse(_url!), mode: LaunchMode.externalApplication);
+      // Windows/Linux: hand the browser a local launch page that POSTs the
+      // token, so it never appears in the browser's address bar or history.
+      // (The page is deleted shortly after, and on sign-out.) Sandboxed
+      // macOS and the phones can't pass a local page to the browser: there
+      // the URL itself is opened, only when the user asks for it.
+      if ((Platform.isWindows || Platform.isLinux) && editorUrlHasToken(url)) {
+        final accountId = context.read<DriveAccountManager>().activeAccount!.id;
+        final page = await AccountTempFiles.file(accountId, 'open-${DateTime.now().microsecondsSinceEpoch}.html');
+        await page.writeAsString(editorLaunchHtml(url), flush: true);
+        await launchUrl(Uri.file(page.path), mode: LaunchMode.externalApplication);
+        Timer(const Duration(minutes: 2), () => page.delete().catchError((_) => page));
+      } else {
+        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      }
       if (mounted) setState(() => _opened = true);
     } catch (_) {}
   }
+
+  /// The editor's origin (where the launch page is "served" from, so its form
+  /// POST is a same-origin navigation to the editor).
+  inapp.WebUri? get _launchBase {
+    final u = Uri.tryParse(_url ?? '');
+    return u == null || !u.hasAuthority ? null : inapp.WebUri('${u.scheme}://${u.authority}/');
+  }
+
+  bool get _postLaunch => _url != null && editorUrlHasToken(_url!) && _launchBase != null;
 
   @override
   Widget build(BuildContext context) {
@@ -158,7 +186,11 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
               // server's editor styles (wp-drive-share.js) not to add room there.
               : SafeArea(top: false, child: Stack(children: [
                   inapp.InAppWebView(
-                    initialUrlRequest: inapp.URLRequest(url: inapp.WebUri(_url!)),
+                    // The token goes in a POST body, not the URL (see top).
+                    initialData: _postLaunch
+                        ? inapp.InAppWebViewInitialData(data: editorLaunchHtml(_url!), baseUrl: _launchBase)
+                        : null,
+                    initialUrlRequest: _postLaunch ? null : inapp.URLRequest(url: inapp.WebUri(_url!)),
                     initialUserScripts: UnmodifiableListView<inapp.UserScript>([
                       inapp.UserScript(
                         source: 'window.__wpSafeArea = true;',
@@ -196,8 +228,14 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
                       );
                     },
                     onLoadStop: (controller, url) async {
+                      // The launch page itself: keep "Loading editor…" up until
+                      // its form has brought up the editor.
+                      if (_postLaunch && url != null && url.host == _launchBase!.host && (url.path.isEmpty || url.path == '/')) return;
                       await controller.evaluateJavascript(source: _officeBackJs);
                       if (mounted) setState(() => _pageLoading = false);
+                    },
+                    onReceivedError: (controller, request, error) {
+                      if (request.isForMainFrame == true && mounted) setState(() => _pageLoading = false);
                     },
                     // No onReceivedServerTrustAuthRequest: the system's
                     // certificate checks apply (an invalid certificate fails
