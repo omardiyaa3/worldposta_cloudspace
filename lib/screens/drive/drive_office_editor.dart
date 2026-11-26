@@ -130,6 +130,16 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
     final url = _url;
     if (url == null) return;
     try {
+      // Preferred everywhere: a one-time launch link from the Drive (holds
+      // only a 60 s code; the Drive's page POSTs the pass to the editor).
+      final launch = await context.read<DriveAccountManager>().activeApi!.wopiLaunchUrl(widget.file.id);
+      if (launch != null) {
+        await launchUrl(Uri.parse(launch), mode: LaunchMode.externalApplication);
+        if (mounted) setState(() => _opened = true);
+        return;
+      }
+      if (!mounted) return;
+      // Older Drive without /wopi-launch.
       // Windows/Linux: hand the browser a local launch page that POSTs the
       // token, so it never appears in the browser's address bar or history.
       // (The page is deleted shortly after, and on sign-out.) Sandboxed

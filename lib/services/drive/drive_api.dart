@@ -856,6 +856,21 @@ class DriveApi {
     return (url: m['url'] as String, canWrite: m['can_write'] == true);
   }
 
+  /// A one-time launch URL for the Office editor (`POST /files/{id}/wopi-launch`):
+  /// it carries only a 60 s single-use code, and the page it opens POSTs the
+  /// editor pass itself — so the pass never lands in a browser's address bar
+  /// or history. Null when the Drive doesn't offer it yet (older server).
+  Future<String?> wopiLaunchUrl(String id) async {
+    try {
+      final data = await _c.post('/api/v1/files/$id/wopi-launch', body: const {});
+      final url = (data as Map<String, dynamic>)['url'];
+      return url is String && url.startsWith('https://') ? url : null;
+    } on DriveException catch (e) {
+      if (e.status == 404 || e.status == 405) return null;
+      rethrow;
+    }
+  }
+
   // ── Posta Form ──────────────────────────────────────────────────────────
 
   bool? _formsEnabled;
