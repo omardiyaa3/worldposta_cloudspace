@@ -199,8 +199,9 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
                       await controller.evaluateJavascript(source: _officeBackJs);
                       if (mounted) setState(() => _pageLoading = false);
                     },
-                    onReceivedServerTrustAuthRequest: (controller, challenge) async =>
-                        inapp.ServerTrustAuthResponse(action: inapp.ServerTrustAuthResponseAction.PROCEED),
+                    // No onReceivedServerTrustAuthRequest: the system's
+                    // certificate checks apply (an invalid certificate fails
+                    // the load instead of exposing the document and token).
                   ),
                   if (_pageLoading)
                     Container(

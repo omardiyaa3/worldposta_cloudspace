@@ -23,6 +23,13 @@ import '../../services/drive/drive_account_manager.dart';
 import '../../services/drive/drive_auth_mode.dart';
 import '../../services/drive/drive_client.dart';
 
+/// True when [page] (the web view's current page) is on the Drive server
+/// [drive] itself, over https: the only page allowed to hand the app a token.
+bool isTrustedTokenOrigin(Uri? page, Uri drive) {
+  if (page == null || page.scheme != 'https' || drive.scheme != 'https') return false;
+  return page.host.toLowerCase() == drive.host.toLowerCase() && page.port == drive.port;
+}
+
 class DriveSsoLoginScreen extends StatefulWidget {
   /// The sign-in page's web view, for integration tests that fill the form.
   @visibleForTesting
@@ -189,15 +196,22 @@ class _DriveSsoLoginScreenState extends State<DriveSsoLoginScreen> {
                 DriveSsoLoginScreen.debugController = controller;
                 controller.addJavaScriptHandler(
                   handlerName: 'onToken',
-                  callback: (args) {
-                    if (args.isNotEmpty && args.first is String) _onToken(args.first as String);
+                  callback: (args) async {
+                    // Any page can call the bridge: only take a token from the
+                    // Drive's own origin (https), never from another site the
+                    // sign-in flow might pass through.
+                    if (args.isEmpty || args.first is! String) return null;
+                    if (!isTrustedTokenOrigin(await controller.getUrl(), _baseUri)) {
+                      debugPrint('SSO sign-in: ignored a token from an untrusted page');
+                      return null;
+                    }
+                    _onToken(args.first as String);
                     return null;
                   },
                 );
               },
-              // Accept the Drive's self-signed cert (*.worldposta.com).
-              onReceivedServerTrustAuthRequest: (controller, challenge) async =>
-                  inapp.ServerTrustAuthResponse(action: inapp.ServerTrustAuthResponseAction.PROCEED),
+              // No onReceivedServerTrustAuthRequest: the system's certificate
+              // checks apply.
               onProgressChanged: (controller, progress) {
                 if (progress >= 100) _pageShown();
               },
@@ -216,7 +230,7 @@ class _DriveSsoLoginScreenState extends State<DriveSsoLoginScreen> {
                 // (i.e. the SSO round-trip completed and the session cookie is set).
                 // In AD mode the login page itself is on the Drive origin: skip it
                 // (no session yet) and mint after it navigates away.
-                if (url.host == _baseUri.host && url.path != '/login') {
+                if (isTrustedTokenOrigin(url, _baseUri) && url.path != '/login') {
                   await controller.evaluateJavascript(source: _mintJs);
                 }
               },
