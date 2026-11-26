@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Release (and profile) builds: HTTPS only, and only the system's trusted
+     CAs; a CA the user installed (or a profile pushed) can't intercept the
+     app's traffic. Debug builds use src/debug/res/xml/network_security_config.xml. -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system"/>
-            <certificates src="user"/>
         </trust-anchors>
     </base-config>
 </network-security-config>
