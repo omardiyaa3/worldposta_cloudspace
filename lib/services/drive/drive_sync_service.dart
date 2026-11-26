@@ -30,6 +30,7 @@ import 'drive_api.dart';
 import 'drive_client.dart';
 import 'drive_sync_reconcile.dart';
 import 'folder_access.dart';
+import 'safe_paths.dart';
 
 export 'drive_sync_reconcile.dart'; // re-export pure types for existing imports
 
@@ -506,6 +507,13 @@ class DriveSyncService extends ChangeNotifier {
     Future<void> walk(String? parentId, String prefix) async {
       final items = await api.listFiles(parentId: parentId);
       for (final f in items) {
+        // A name that isn't a plain file name (contains / or a backslash, is ".."…)
+        // could make the sync write or delete outside the folder: skip it.
+        final unsafe = unsafeNameReason(f.name);
+        if (unsafe != null) {
+          _log2('SKIP ${jsonEncode(f.name)} in ${prefix.isEmpty ? 'the top folder' : prefix}: $unsafe — rename it in Posta Drive to sync it');
+          continue;
+        }
         if (_ignoredName(f.name)) continue; // don't sync Office lock files / OS junk
         if (f.isPostaForm) continue; // forms open in Posta Form; there is no file to sync
         final rel = prefix.isEmpty ? f.name : '$prefix/${f.name}';
@@ -518,7 +526,15 @@ class DriveSyncService extends ChangeNotifier {
     return out;
   }
 
-  String _localPath(String rel) => '$_folder${Platform.pathSeparator}${rel.replaceAll('/', Platform.pathSeparator)}';
+  /// The local path for [rel], checked to stay inside the sync folder — by
+  /// name (no "..", no separators inside a name) and on disk (symlinks
+  /// followed). Throws [UnsafePathException] otherwise. Every local write,
+  /// copy and delete goes through here.
+  Future<String> _localPath(String rel) async {
+    final path = confinedPathOrThrow(_folder!, rel);
+    await ensureInsideRoot(_folder!, path);
+    return path;
+  }
 
   /// Resolve a rel path's remote parent id (null → sync root) by walking names.
   Future<String?> _remoteParentFor(String rel) async {
@@ -540,7 +556,7 @@ class DriveSyncService extends ChangeNotifier {
     try {
       switch (a.op) {
         case SyncOp.mkLocalDir:
-          await Directory(_localPath(a.relPath)).create(recursive: true);
+          await Directory(await _localPath(a.relPath)).create(recursive: true);
           _journal[a.relPath] = SyncJournalEntry(fileId: a.remote!.id, isDir: true, remoteUpdatedMs: 0, size: 0, localMtimeMs: 0);
           _log2('mkdir local ${a.relPath}');
         case SyncOp.mkRemoteDir:
@@ -549,7 +565,7 @@ class DriveSyncService extends ChangeNotifier {
           _journal[a.relPath] = SyncJournalEntry(fileId: created.id, isDir: true, remoteUpdatedMs: 0, size: 0, localMtimeMs: 0);
           _log2('mkdir remote ${a.relPath}');
         case SyncOp.baseline:
-          final st = await File(_localPath(a.relPath)).stat();
+          final st = await File(await _localPath(a.relPath)).stat();
           _journal[a.relPath] = SyncJournalEntry(fileId: a.remote!.id, isDir: a.remote!.isDirectory, remoteUpdatedMs: a.remote!.updatedAt?.millisecondsSinceEpoch ?? 0, size: a.remote!.sizeBytes, localMtimeMs: st.modified.millisecondsSinceEpoch);
         case SyncOp.download:
           // Changed in both places and the Drive's version won: keep this
@@ -559,7 +575,7 @@ class DriveSyncService extends ChangeNotifier {
           _downloaded++;
           _log2('download ${a.relPath}');
         case SyncOp.upload:
-          final path = _localPath(a.relPath);
+          final path = await _localPath(a.relPath);
           final name = a.relPath.split('/').last;
           final mime = lookupMimeType(name) ?? 'application/octet-stream';
           // Prefer the id we already know the file has on the server: the
@@ -639,10 +655,19 @@ class DriveSyncService extends ChangeNotifier {
           _journal[a.relPath] = SyncJournalEntry(fileId: fileId, isDir: false, remoteUpdatedMs: remoteMs, size: remoteSize, localMtimeMs: st.modified.millisecondsSinceEpoch);
           _uploaded++;
         case SyncOp.deleteLocal:
-          final f = File(_localPath(a.relPath));
-          final d = Directory(_localPath(a.relPath));
-          if (await f.exists()) await f.delete();
-          if (await d.exists()) await d.delete(recursive: true);
+          final path = await _localPath(a.relPath);
+          // Look at the entry itself (not where a link points): a link is
+          // removed as a link, never followed.
+          switch (await FileSystemEntity.type(path, followLinks: false)) {
+            case FileSystemEntityType.link:
+              await Link(path).delete();
+            case FileSystemEntityType.directory:
+              await Directory(path).delete(recursive: true);
+            case FileSystemEntityType.notFound:
+              break;
+            default:
+              await File(path).delete();
+          }
           _journal.remove(a.relPath);
           _deleted++;
           _log2('delete local ${a.relPath}');
@@ -657,8 +682,9 @@ class DriveSyncService extends ChangeNotifier {
   /// Writes the server's [remote] over the local file at [rel] and records it.
   Future<void> _download(String rel, DriveFile remote) async {
     final bytes = await api.download(remote.id);
-    final f = File(_localPath(rel));
+    final f = File(await _localPath(rel));
     await f.parent.create(recursive: true);
+    await ensureInsideRoot(_folder!, f.path); // again, now that the parents exist
     await f.writeAsBytes(bytes);
     final st = await f.stat();
     _journal[rel] = SyncJournalEntry(fileId: remote.id, isDir: false, remoteUpdatedMs: remote.updatedAt?.millisecondsSinceEpoch ?? 0, size: remote.sizeBytes, localMtimeMs: st.modified.millisecondsSinceEpoch);
@@ -667,12 +693,12 @@ class DriveSyncService extends ChangeNotifier {
   /// Copies the local file at [rel] to "name (conflict copy DATE TIME).ext"
   /// next to it (two-way sync then uploads the copy like any new file).
   Future<void> _keepConflictCopy(String rel) async {
-    final src = File(_localPath(rel));
+    final src = File(await _localPath(rel));
     if (!await src.exists()) return;
     final parts = rel.split('/');
     parts[parts.length - 1] = conflictCopyName(parts.last, DateTime.now());
     final copyRel = parts.join('/');
-    await src.copy(_localPath(copyRel));
+    await src.copy(await _localPath(copyRel));
     _log2('kept this device\'s edit as $copyRel');
   }
 

@@ -12,18 +12,18 @@
 // to Posta Drive are handled here — "Share in Posta Drive" closes the form and
 // opens the app's own share sheet; any other Drive link just closes the form.
 
-import 'dart:io' show File, Platform;
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as inapp;
 import 'package:http/http.dart' as http;
 import 'package:open_filex/open_filex.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../config/theme.dart';
 import '../../models/drive_file.dart';
+import '../../services/drive/account_temp_files.dart';
 import '../../services/drive/drive_account_manager.dart';
 import '../../services/drive/drive_client.dart';
 import '../../widgets/file_type_badge.dart';
@@ -132,9 +132,8 @@ class _DriveFormScreenState extends State<DriveFormScreen> {
       final cd = res.headers['content-disposition'] ?? '';
       final m = RegExp(r'filename="?([^";]+)"?').firstMatch(cd);
       var name = m?.group(1) ?? (u.path.endsWith('/definition') ? 'form.json' : 'responses.csv');
-      name = name.replaceAll(RegExp(r'[/\\:*?"<>|]'), '_');
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/$name');
+      if (!mounted) return;
+      final file = await AccountTempFiles.file(context.read<DriveAccountManager>().activeAccount!.id, name);
       await file.writeAsBytes(res.bodyBytes, flush: true);
       await OpenFilex.open(file.path);
     } catch (e) {

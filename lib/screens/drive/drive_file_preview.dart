@@ -12,17 +12,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:open_filex/open_filex.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
 
 import '../../config/theme.dart';
 import '../../models/drive_file.dart';
+import '../../services/drive/account_temp_files.dart';
 import '../../services/drive/drive_account_manager.dart';
 import '../../services/drive/drive_api.dart';
 import '../../services/drive/drive_cache.dart';
 import '../../services/drive/drive_client.dart';
 import '../../services/drive/drive_offline_store.dart';
+import '../../services/drive/safe_paths.dart';
 import 'drive_office_editor.dart';
 import 'drive_open_file.dart' show driveOfficeExtensions;
 
@@ -193,8 +194,7 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
 
   Future<void> _initAudio(Uint8List bytes) async {
     try {
-      final dir = await getTemporaryDirectory();
-      final f = File('${dir.path}/${widget.file.name}');
+      final f = await AccountTempFiles.file(_accountId, widget.file.name);
       await f.writeAsBytes(bytes);
       final p = AudioPlayer();
       p.onDurationChanged.listen((d) { if (mounted) setState(() => _dur = d); });
@@ -209,7 +209,7 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
     try {
       final bytes = await _ensureBytes();
       final isMobile = Platform.isIOS || Platform.isAndroid;
-      final path = await FilePicker.platform.saveFile(dialogTitle: 'Save ${widget.file.name}', fileName: widget.file.name, bytes: isMobile ? bytes : null);
+      final path = await FilePicker.platform.saveFile(dialogTitle: 'Save ${widget.file.name}', fileName: safeLocalFileName(widget.file.name), bytes: isMobile ? bytes : null);
       if (path == null) return;
       if (!isMobile) await File(path).writeAsBytes(bytes);
       _snack('"${widget.file.name}" saved');
@@ -221,8 +221,7 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
   Future<void> _openWithSystem() async {
     try {
       final bytes = await _ensureBytes();
-      final dir = await getTemporaryDirectory();
-      final f = File('${dir.path}/${widget.file.name}');
+      final f = await AccountTempFiles.file(_accountId, widget.file.name);
       await f.writeAsBytes(bytes);
       await OpenFilex.open(f.path);
     } catch (e) {
@@ -236,6 +235,7 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
   }
 
   DriveApi get _api => context.read<DriveAccountManager>().activeApi!;
+  String get _accountId => context.read<DriveAccountManager>().activeAccount!.id;
 
   void _showVersions() {
     showModalBottomSheet(

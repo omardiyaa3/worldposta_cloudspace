@@ -16,6 +16,7 @@ import '../../models/drive_file.dart';
 import '../../services/drive/drive_account_manager.dart';
 import '../../services/drive/drive_api.dart';
 import '../../services/drive/drive_client.dart';
+import '../../services/drive/safe_paths.dart';
 import 'drive_open_file.dart';
 
 DriveApi _api(BuildContext c) => c.read<DriveAccountManager>().activeApi!;
@@ -286,7 +287,7 @@ Future<void> exportDriveFile(BuildContext context, DriveFile file, String format
     final base = file.name.contains('.') ? file.name.substring(0, file.name.lastIndexOf('.')) : file.name;
     final name = '$base.$format';
     final isMobile = Platform.isIOS || Platform.isAndroid;
-    final path = await FilePicker.platform.saveFile(dialogTitle: 'Save $name', fileName: name, bytes: isMobile ? bytes : null);
+    final path = await FilePicker.platform.saveFile(dialogTitle: 'Save $name', fileName: safeLocalFileName(name), bytes: isMobile ? bytes : null);
     if (path == null) return;
     if (!isMobile) await File(path).writeAsBytes(bytes);
     if (context.mounted) _snack(context, '"$name" saved');

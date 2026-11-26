@@ -20,6 +20,7 @@ import '../../services/drive/drive_api.dart';
 import '../../services/drive/drive_cache.dart';
 import '../../services/drive/drive_offline_store.dart' show isOfflineError;
 import '../../services/drive/drive_client.dart';
+import '../../services/drive/safe_paths.dart';
 import '../../widgets/file_type_badge.dart';
 import 'drive_open_file.dart';
 import 'drive_file_actions.dart';
@@ -648,7 +649,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
       final isMobile = Platform.isIOS || Platform.isAndroid;
       String? path = await FilePicker.platform.saveFile(
         dialogTitle: 'Save ${f.name}',
-        fileName: f.name,
+        fileName: safeLocalFileName(f.name),
         bytes: isMobile ? bytes : null,
       );
       if (path == null) return;
