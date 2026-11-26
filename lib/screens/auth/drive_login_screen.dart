@@ -24,6 +24,7 @@ import '../../services/drive/drive_auth_mode.dart';
 import '../../services/drive/drive_client.dart';
 import '../../services/drive/drive_desktop_sso.dart';
 import '../../services/drive/drive_sso_password_login.dart';
+import '../../services/drive/server_url.dart';
 import 'drive_sso_login_screen.dart';
 
 class DriveLoginScreen extends StatefulWidget {
@@ -54,12 +55,45 @@ class _DriveLoginScreenState extends State<DriveLoginScreen> {
   bool _showToken = false;
   String? _error;
 
-  Future<void> _ssoLogin() async {
-    final server = _serverController.text.trim();
-    if (server.isEmpty) {
-      setState(() => _error = 'Enter your Drive server URL.');
-      return;
+  /// A server the user typed that isn't the official Drive, and that they
+  /// confirmed they trust (normalised URL).
+  String? _trustedServer;
+
+  /// The checked server address (https only), or null after showing why not.
+  /// A server that isn't the official Posta Drive gets the WorldPosta sign-in
+  /// (it receives the SSO's token to mint its own) only after the user
+  /// confirms a warning.
+  Future<String?> _server() async {
+    final String s;
+    try {
+      s = normalizeServerUrl(_serverController.text);
+    } on ServerUrlException catch (e) {
+      setState(() => _error = e.message);
+      return null;
     }
+    if (isOfficialDriveServer(s) || s == _trustedServer) return s;
+    final host = Uri.parse(s).authority;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sign in to a different server?'),
+        content: Text(
+            '$host is not the Posta Drive server. Signing in hands it access to your WorldPosta account, '
+            'and the app will sync files from it.\n\nOnly continue if your organization gave you this address.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('I trust this server')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return null;
+    _trustedServer = s;
+    return s;
+  }
+
+  Future<void> _ssoLogin() async {
+    final server = await _server();
+    if (server == null || !mounted) return;
     // Windows: embedded webviews (WebView2) are unreliable, so sign in through
     // the user's real browser + a loopback redirect. macOS/other keep the fast
     // embedded webview, which works well there.
@@ -105,11 +139,11 @@ class _DriveLoginScreenState extends State<DriveLoginScreen> {
 
   /// Native sign-in, step 1: email + password (also "Send a new code").
   Future<void> _passwordSignIn() async {
-    final server = _serverController.text.trim();
     final email = _emailController.text.trim();
     final password = _passwordController.text;
-    if (server.isEmpty) return setState(() => _error = 'Enter your Drive server URL.');
     if (email.isEmpty || password.isEmpty) return setState(() => _error = 'Enter your email and password.');
+    final server = await _server();
+    if (server == null || !mounted) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -161,7 +195,9 @@ class _DriveLoginScreenState extends State<DriveLoginScreen> {
     });
     final sso = DriveSsoPasswordLogin();
     try {
-      await _finish(sso, _serverController.text.trim(),
+      final server = await _server(); // already confirmed in step 1
+      if (server == null || !mounted) return;
+      await _finish(sso, server,
           await sso.verifyCode(_codeSentTo ?? _emailController.text, _passwordController.text, code));
     } on SsoSignInException catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -197,12 +233,14 @@ class _DriveLoginScreenState extends State<DriveLoginScreen> {
       });
 
   Future<void> _signIn() async {
-    final server = _serverController.text.trim();
-    final token = _tokenController.text.trim();
-    if (server.isEmpty) {
-      setState(() => _error = 'Enter your Drive server URL.');
+    final String server;
+    try {
+      server = normalizeServerUrl(_serverController.text); // https only
+    } on ServerUrlException catch (e) {
+      setState(() => _error = e.message);
       return;
     }
+    final token = _tokenController.text.trim();
     if (token.isEmpty) {
       setState(() => _error = 'Paste your access token.');
       return;
