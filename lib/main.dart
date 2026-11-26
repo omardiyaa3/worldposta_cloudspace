@@ -124,6 +124,36 @@ class _CloudSpaceAppState extends State<CloudSpaceApp> with TrayListener, Window
   void _onAuthChanged() {
     _setupCache();
     if (mounted) setState(() {});
+    _showExpiredNotices();
+  }
+
+  final _messengerKey = GlobalKey<ScaffoldMessengerState>();
+  final _navigatorKey = GlobalKey<NavigatorState>();
+
+  /// The server stopped accepting an account's token (expired, revoked,
+  /// offboarded): that account was signed out — say so, and offer to sign in
+  /// again. With no account left, the sign-in screen is already showing.
+  void _showExpiredNotices() {
+    final gone = _accountMgr.expiredAccounts;
+    if (gone.isEmpty) return;
+    _accountMgr.clearExpiredNotices();
+    final who = gone.map((a) => a.email.isNotEmpty ? a.email : a.displayName).toSet().join(', ');
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _messengerKey.currentState?.showSnackBar(SnackBar(
+        duration: const Duration(seconds: 12),
+        content: Text('Your session for $who has ended. Please sign in again.'),
+        action: _accountMgr.isLoggedIn
+            ? SnackBarAction(
+                label: 'Sign in',
+                onPressed: () {
+                  final nav = _navigatorKey.currentState;
+                  nav?.push(MaterialPageRoute(
+                      builder: (_) => DriveLoginScreen(onSignedIn: () => nav.popUntil((r) => r.isFirst))));
+                },
+              )
+            : null,
+      ));
+    });
   }
 
   // ── tray / window (desktop) ────────────────────────────────────────────────
@@ -203,6 +233,8 @@ class _CloudSpaceAppState extends State<CloudSpaceApp> with TrayListener, Window
         if (_sync != null) ChangeNotifierProvider<DriveSyncService>.value(value: _sync!),
       ],
       child: MaterialApp(
+        scaffoldMessengerKey: _messengerKey,
+        navigatorKey: _navigatorKey,
         title: 'Posta Drive',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightTheme,

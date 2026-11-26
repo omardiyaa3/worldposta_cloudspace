@@ -74,10 +74,15 @@ class DriveClient {
   final String token; // dk_… — this account's credential
   final http.Client _http;
 
+  /// Called whenever the server answers 401 (token expired or revoked), so
+  /// the account can be sent back to sign-in. The request still throws.
+  final void Function()? onUnauthorized;
+
   DriveClient({
     required String baseUrl,
     required this.token,
     http.Client? httpClient,
+    this.onUnauthorized,
   })  : baseUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl,
         _http = httpClient ?? _shared {
     assert(token.isNotEmpty, 'DriveClient requires a bound account token');
@@ -154,7 +159,12 @@ class DriveClient {
       code = (e['code'] as String?) ?? code;
       message = (e['message'] as String?) ?? message;
     }
-    throw DriveException(code, message, res.statusCode);
+    throw _seen(DriveException(code, message, res.statusCode));
+  }
+
+  DriveException _seen(DriveException e) {
+    if (e.status == 401) onUnauthorized?.call();
+    return e;
   }
 
   // ── Binary download (Range-capable) ─────────────────────────────────────────
@@ -262,7 +272,7 @@ class DriveClient {
     final createRes = await _http.send(createReq);
     await createRes.stream.drain<void>();
     if (createRes.statusCode != 201) {
-      throw DriveException('tus_create', 'upload could not start (${createRes.statusCode})', createRes.statusCode);
+      throw _seen(DriveException('tus_create', 'upload could not start (${createRes.statusCode})', createRes.statusCode));
     }
     final location = createRes.headers['location'];
     if (location == null || location.isEmpty) {
@@ -292,7 +302,7 @@ class DriveClient {
           ..bodyBytes = chunk;
         final patchRes = await http.Response.fromStream(await _http.send(patchReq));
         if (patchRes.statusCode != 204) {
-          throw DriveException('tus_patch', 'upload chunk failed (${patchRes.statusCode})', patchRes.statusCode);
+          throw _seen(DriveException('tus_patch', 'upload chunk failed (${patchRes.statusCode})', patchRes.statusCode));
         }
         offset = int.tryParse(patchRes.headers['upload-offset'] ?? '') ?? (offset + want);
         onProgress?.call(offset, total);
@@ -312,10 +322,10 @@ class DriveClient {
       final parsed = jsonDecode(utf8.decode(bytes));
       if (parsed is Map && parsed['error'] is Map) {
         final e = parsed['error'] as Map;
-        return DriveException(
-            (e['code'] as String?) ?? 'unknown', (e['message'] as String?) ?? 'download failed', status);
+        return _seen(DriveException(
+            (e['code'] as String?) ?? 'unknown', (e['message'] as String?) ?? 'download failed', status));
       }
     } catch (_) {}
-    return DriveException('unknown', 'request failed ($status)', status);
+    return _seen(DriveException('unknown', 'request failed ($status)', status));
   }
 }

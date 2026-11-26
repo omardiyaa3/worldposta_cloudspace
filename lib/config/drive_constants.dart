@@ -16,6 +16,10 @@ class DriveConstants {
   /// the Drive trusts.
   static const String ssoApiUrl = 'https://adminserver.worldposta.com';
 
+  /// Posta Form (forms open in a web view; its session cookie is cleared on
+  /// sign-out).
+  static const String formsUrl = 'https://forms.worldposta.com';
+
   /// Public, static pages (no sign-in) — linked from the sign-in screen and
   /// Settings, as App Review asks for the privacy policy inside the app.
   static const String privacyUrl = 'https://drive.worldposta.com/privacy/';

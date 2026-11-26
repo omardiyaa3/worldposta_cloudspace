@@ -8,28 +8,41 @@
 //   • one DriveApi per account, each bound to that account's token — never a
 //     shared/global credential;
 //   • `activeApi` always reflects the active account; switching rebinds it;
-//   • removing an account deletes its token from the keystore and drops its
-//     cached DriveApi so nothing lingers;
+//   • removing an account revokes its token on the server (best effort),
+//     deletes it from the keystore, drops its cached DriveApi and removes what
+//     it left on the device (offline copies, temp files, web view cookies);
+//   • a 401 from the server (token expired or revoked) is confirmed with
+//     GET /me and then signs that account out, with a notice to sign in again;
 //   • the server does the real enforcement (token → tenant → RLS). The client's
 //     job is to never send the wrong token or surface a stale account's cache.
 
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
+import 'account_signout.dart';
 import 'drive_account.dart';
 import 'drive_api.dart';
 import 'drive_client.dart';
-import 'drive_offline_store.dart';
 
 /// Validates a (serverUrl, token) pair and returns the caller's profile.
 /// Injectable so tests don't hit the network.
 typedef AccountValidator = Future<DriveMe> Function(String serverUrl, String token);
 
+/// Revokes a token on its server at sign-out (best effort; must not throw).
+typedef TokenRevoker = Future<void> Function(String serverUrl, String token);
+
+/// Removes what a signed-out account left on the device (must not throw).
+typedef AccountCleanup = Future<void> Function(DriveAccount account);
+
 class DriveAccountManager extends ChangeNotifier {
   final TokenStore _tokens;
   final AccountMetaStore _meta;
   final AccountValidator _validate;
+  final TokenRevoker _revoke;
+  final AccountCleanup _cleanup;
+  final http.Client? _httpClient; // tests
 
   final List<DriveAccount> _accounts = [];
   String? _activeId;
@@ -40,9 +53,15 @@ class DriveAccountManager extends ChangeNotifier {
     required TokenStore tokens,
     required AccountMetaStore meta,
     AccountValidator? validator,
+    TokenRevoker? revoker,
+    AccountCleanup? cleanup,
+    http.Client? httpClient,
   })  : _tokens = tokens,
         _meta = meta,
-        _validate = validator ?? _defaultValidator;
+        _validate = validator ?? _defaultValidator,
+        _revoke = revoker ?? revokeDriveToken,
+        _cleanup = cleanup ?? cleanUpSignedOutAccount,
+        _httpClient = httpClient;
 
   /// Default validator: bind a client to the token and read /me.
   static Future<DriveMe> _defaultValidator(String serverUrl, String token) {
@@ -72,8 +91,49 @@ class DriveAccountManager extends ChangeNotifier {
   /// The API bound to a specific account (used by per-account background sync).
   DriveApi apiForAccount(DriveAccount a) => _apiFor(a);
 
-  DriveApi _apiFor(DriveAccount a) =>
-      _apis[a.id] ??= DriveApi(DriveClient(baseUrl: a.serverUrl, token: a.token));
+  DriveApi _apiFor(DriveAccount a) => _apis[a.id] ??= DriveApi(DriveClient(
+        baseUrl: a.serverUrl,
+        token: a.token,
+        httpClient: _httpClient,
+        onUnauthorized: () => unawaited(_tokenRejected(a.id, a.token)),
+      ));
+
+  // ── expired / revoked tokens ───────────────────────────────────────────────
+
+  final Set<String> _checking = {};
+  final List<DriveAccount> _expired = [];
+
+  /// Accounts signed out because the server no longer accepted their token,
+  /// oldest first. The UI shows "sign in again" and then calls
+  /// [clearExpiredNotices].
+  List<DriveAccount> get expiredAccounts => List.unmodifiable(_expired);
+  void clearExpiredNotices() => _expired.clear();
+
+  /// A request with [accountId]'s token got 401. One stray 401 (an endpoint
+  /// quirk) mustn't sign anyone out, so confirm with GET /me first; only when
+  /// that is refused too is the token dead: sign the account out (nothing to
+  /// revoke) and tell the user to sign in again.
+  Future<void> _tokenRejected(String accountId, String token) async {
+    if (!_checking.add(accountId)) return;
+    try {
+      final acct = _accounts.where((a) => a.id == accountId && a.token == token).firstOrNull;
+      if (acct == null) return; // already signed out, or signed in again since
+      try {
+        await _validate(acct.serverUrl, token);
+        return; // the token still works
+      } on DriveException catch (e) {
+        if (!e.isAuth) return;
+      } catch (_) {
+        return; // no network etc.: not evidence the token is dead
+      }
+      if (!_accounts.any((a) => a.id == accountId && a.token == token)) return;
+      debugPrint('Drive: token for ${acct.email} was rejected — signing that account out');
+      _expired.add(acct);
+      await removeAccount(accountId, revoke: false);
+    } finally {
+      _checking.remove(accountId);
+    }
+  }
 
   // ── lifecycle ───────────────────────────────────────────────────────────────
 
@@ -148,13 +208,21 @@ class DriveAccountManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Sign out of one account: wipe its token, drop its bound api, re-point active.
-  Future<void> removeAccount(String accountId) async {
+  /// Sign out of one account: revoke its token on the server (unless
+  /// [revoke] is false: the server already refused it), wipe it locally, drop
+  /// its bound api, remove its files on the device, re-point active.
+  Future<void> removeAccount(String accountId, {bool revoke = true}) async {
+    final acct = _accounts.where((a) => a.id == accountId).firstOrNull;
+    if (acct != null && revoke) {
+      try {
+        await _revoke(acct.serverUrl, acct.token);
+      } catch (_) {} // best effort: signing out always works
+    }
     _accounts.removeWhere((a) => a.id == accountId);
     _apis.remove(accountId);
     await _tokens.delete(accountId);
-    // Signing out removes the lists and file copies kept for offline use.
-    unawaited(DriveOfflineStore.wipeAccount(accountId));
+    // Offline lists and copies, temp files, Posta Form / Drive cookies.
+    if (acct != null) unawaited(_cleanup(acct).catchError((_) {}));
     if (_activeId == accountId) {
       _activeId = _accounts.isNotEmpty ? _accounts.first.id : null;
     }
