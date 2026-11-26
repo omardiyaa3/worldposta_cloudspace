@@ -41,6 +41,52 @@ jobs:
           # the target machine, causing a launch crash. The app must load the machine's own
           # Media Foundation. Windows N/KN users install the "Media Feature Pack" if needed.
 
+      # ── Code signing (optional until a certificate is bought) ─────────────
+      # Unsigned installers trigger SmartScreen "unknown publisher" and can be
+      # swapped without anyone noticing. Signing runs when these repository
+      # secrets exist, and is skipped with a warning otherwise:
+      #   WINDOWS_CERT_PFX_BASE64  base64 of the code-signing certificate + key (.pfx)
+      #   WINDOWS_CERT_PASSWORD    the .pfx password
+      #   WINDOWS_TIMESTAMP_URL    optional RFC 3161 timestamp server
+      #                            (default http://timestamp.digicert.com)
+      # Needed: an OV or EV code-signing certificate issued to WorldPosta.
+      # Since June 2023 CAs issue new code-signing keys only on hardware or a
+      # cloud HSM, so a new certificate usually can't be exported as a .pfx:
+      # then use the CA's cloud signing (DigiCert KeyLocker, SSL.com eSigner)
+      # or Azure Trusted Signing in place of the two signtool steps below; the
+      # files to sign stay the same (our .exe/.dll, then the installer).
+      - name: Prepare code-signing certificate
+        env:
+          CERT_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+        run: |
+          if ([string]::IsNullOrEmpty($env:CERT_B64)) {
+            Write-Host "::warning title=Unsigned build::WINDOWS_CERT_PFX_BASE64 is not set - the app and installer are NOT code-signed."
+            "SIGN=0" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT_B64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          "SIGN=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SIGNTOOL=$($signtool.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "PFX_PATH=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Sign app binaries
+        if: env.SIGN == '1'
+        env:
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          TS_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          $ts = if ([string]::IsNullOrEmpty($env:TS_URL)) { "http://timestamp.digicert.com" } else { $env:TS_URL }
+          # Our own binaries only: files already signed (Microsoft's) are left alone.
+          $files = Get-ChildItem "build/windows/x64/runner/Release" -Recurse -Include *.exe,*.dll |
+            Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -ne 'Valid' }
+          foreach ($f in $files) {
+            & $env:SIGNTOOL sign /f $env:PFX_PATH /p $env:CERT_PASSWORD /fd sha256 /tr $ts /td sha256 /d "Posta Drive" $f.FullName
+            if ($LASTEXITCODE -ne 0) { throw "signing $($f.Name) failed" }
+          }
+
       - name: Download prerequisites
         run: |
           Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile "build/windows/x64/runner/Release/vc_redist.x64.exe"
@@ -111,6 +157,22 @@ jobs:
       - name: Build installer with Inno Setup
         run: |
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+
+      - name: Sign installer
+        if: env.SIGN == '1'
+        env:
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          TS_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          $ts = if ([string]::IsNullOrEmpty($env:TS_URL)) { "http://timestamp.digicert.com" } else { $env:TS_URL }
+          & $env:SIGNTOOL sign /f $env:PFX_PATH /p $env:CERT_PASSWORD /fd sha256 /tr $ts /td sha256 /d "Posta Drive Setup" PostaDrive-Setup.exe
+          if ($LASTEXITCODE -ne 0) { throw "signing the installer failed" }
+          & $env:SIGNTOOL verify /pa PostaDrive-Setup.exe
+
+      - name: Remove signing certificate
+        if: always()
+        run: |
+          if ($env:PFX_PATH -and (Test-Path $env:PFX_PATH)) { Remove-Item $env:PFX_PATH -Force }
 
       - name: Upload installer
         uses: actions/upload-artifact@v4

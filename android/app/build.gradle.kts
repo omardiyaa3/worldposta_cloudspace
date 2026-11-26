@@ -33,8 +33,9 @@ android {
     }
 
     // Google Play upload key. android/key.properties (never committed) names the
-    // keystore and its passwords; without it release builds use the debug key,
-    // so `flutter run --release` still works on a dev machine.
+    // keystore and its passwords. Without it a release build FAILS (see the
+    // check at the end of this file) instead of quietly signing with the
+    // public debug key; debug builds don't need it.
     val keyProps = Properties().apply {
         val f = rootProject.file("key.properties")
         if (f.exists()) f.inputStream().use { load(it) }
@@ -52,11 +53,22 @@ android {
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("upload")
         }
     }
 }
 
 flutter {
     source = "../.."
+}
+
+// A release build without the upload key is an error, not a debug-signed APK.
+gradle.taskGraph.whenReady {
+    val release = allTasks.any { it.project == project && it.name.contains("Release") }
+    if (release && android.signingConfigs.findByName("upload") == null) {
+        throw GradleException(
+            "android/key.properties is missing (or has no storeFile): release builds must be " +
+                "signed with the Google Play upload key, never the debug key."
+        )
+    }
 }
