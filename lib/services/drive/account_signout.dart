@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as inapp;
+import 'package:http/http.dart' as http;
 
 import '../../config/drive_constants.dart';
 import 'account_temp_files.dart';
@@ -33,6 +34,7 @@ Future<void> revokeDriveToken(String serverUrl, String token, {DriveClient? clie
 Future<void> cleanUpSignedOutAccount(DriveAccount account) async {
   await DriveOfflineStore.wipeAccount(account.id);
   await AccountTempFiles.wipe(account.id);
+  await _endFormsSession();
   try {
     final cookies = inapp.CookieManager.instance();
     for (final url in {DriveConstants.formsUrl, account.serverUrl}) {
@@ -41,5 +43,31 @@ Future<void> cleanUpSignedOutAccount(DriveAccount account) async {
     }
   } catch (e) {
     debugPrint('Sign-out: cookies not cleared ($e)');
+  }
+}
+
+/// Ends the Posta Form in-app session on the server (it lives in Redis, so
+/// deleting the cookie alone would leave it valid until it times out):
+/// `POST <forms>/api/v1/session/logout` with the web view's session cookie
+/// and Posta Form's own Origin (the route is same-origin only). Best effort.
+Future<void> _endFormsSession({http.Client? client}) async {
+  try {
+    final jar = inapp.CookieManager.instance();
+    final c = await jar.getCookie(
+        url: inapp.WebUri(DriveConstants.formsUrl), name: 'pf_app_session');
+    final v = c?.value?.toString() ?? '';
+    if (v.isEmpty) return;
+    final cl = client ?? http.Client();
+    try {
+      await cl.post(Uri.parse('${DriveConstants.formsUrl}/api/v1/session/logout'),
+          headers: {
+            'Cookie': 'pf_app_session=$v',
+            'Origin': DriveConstants.formsUrl,
+          }).timeout(const Duration(seconds: 4));
+    } finally {
+      if (client == null) cl.close();
+    }
+  } catch (e) {
+    debugPrint('Sign-out: Posta Form session not ended on the server ($e)');
   }
 }
