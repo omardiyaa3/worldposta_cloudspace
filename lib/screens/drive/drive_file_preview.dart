@@ -14,6 +14,7 @@ import 'package:intl/intl.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:provider/provider.dart';
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../config/theme.dart';
 import '../../models/drive_file.dart';
@@ -26,6 +27,24 @@ import '../../services/drive/drive_offline_store.dart';
 import '../../services/drive/safe_paths.dart';
 import 'drive_office_editor.dart';
 import 'drive_open_file.dart' show driveOfficeExtensions;
+
+/// The link to open for [raw] (a link in a PDF), or null when it must not be
+/// opened: only https:// with a host, and mailto:. Everything else — file:,
+/// smb:, search-ms:, ms-*, javascript:, data:, http:, … — is refused.
+Uri? allowedPdfLink(String raw) {
+  final s = raw.trim();
+  final u = Uri.tryParse(s);
+  if (u == null) return null;
+  if (s.runes.any((r) => r < 0x20 || r == 0x7F)) return null;
+  switch (u.scheme.toLowerCase()) {
+    case 'https':
+      return u.host.isEmpty ? null : u;
+    case 'mailto':
+      return u.path.isEmpty ? null : u;
+    default:
+      return null;
+  }
+}
 
 class DriveFilePreview extends StatefulWidget {
   final DriveFile file;
@@ -226,6 +245,32 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
       await OpenFilex.open(f.path);
     } catch (e) {
       _snack('Could not open: ${_errorText(e)}', err: true);
+    }
+  }
+
+  /// A link tapped in a PDF: only https and mailto, and only after the user
+  /// has seen the full address.
+  Future<void> _openPdfLink(String raw) async {
+    final uri = allowedPdfLink(raw);
+    if (uri == null) {
+      _snack('This link can\'t be opened from the app.', err: true);
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(uri.scheme == 'mailto' ? 'Write an email?' : 'Open this link?'),
+        content: SelectableText(uri.toString(), style: const TextStyle(fontSize: 13, color: AppColors.body)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Open')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      try {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } catch (_) {}
     }
   }
 
@@ -455,7 +500,13 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
       );
 
   Widget _preview() {
-    if (_isPdf && _bytes != null) return SfPdfViewer.memory(_bytes!);
+    if (_isPdf && _bytes != null) {
+      // The viewer's own link handling opens any scheme (file:, smb:,
+      // search-ms:, ms-…) and skips its prompt for anything containing
+      // "mailto". Its dialog is off: links come to _openPdfLink instead.
+      return SfPdfViewer.memory(_bytes!,
+          canShowHyperlinkDialog: false, onHyperlinkClicked: (d) => _openPdfLink(d.uri));
+    }
     if (_isImage && _bytes != null) {
       return InteractiveViewer(minScale: 0.5, maxScale: 5, child: Center(child: Image.memory(_bytes!, fit: BoxFit.contain)));
     }
