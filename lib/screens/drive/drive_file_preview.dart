@@ -15,6 +15,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:provider/provider.dart';
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
 
 import '../../config/theme.dart';
 import '../../models/drive_file.dart';
@@ -82,19 +83,29 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
     'css', 'js', 'ts', 'dart', 'py', 'java', 'c', 'cpp', 'h', 'sh', 'sql', 'go', 'rs', 'svg',
   };
   static const _audioExt = {'mp3', 'wav', 'aac', 'ogg', 'flac', 'm4a', 'opus'};
+  // Videos the platform's own player plays (AVPlayer on Apple, ExoPlayer on
+  // Android). Windows/Linux have no video_player implementation: "Open with".
+  static const _videoApple = {'mp4', 'mov', 'm4v'};
+  static const _videoAndroid = {'mp4', 'mov', 'm4v', 'webm', 'mkv', '3gp'};
 
   String get _ext => widget.file.extension;
   bool get _isImage => _image.contains(_ext);
   bool get _isText => _text.contains(_ext);
   bool get _isPdf => _ext == 'pdf';
   bool get _isAudio => _audioExt.contains(_ext);
+  bool get _isVideo => (Platform.isIOS || Platform.isMacOS)
+      ? _videoApple.contains(_ext)
+      : Platform.isAndroid && _videoAndroid.contains(_ext);
   bool get _isOffice => driveOfficeExtensions.contains(_ext);
   bool get _inlineable => _isImage || _isText || _isPdf || _isAudio;
 
   @override
   void initState() {
     super.initState();
-    if (_inlineable) {
+    if (_isVideo) {
+      _loading = false;
+      _initVideo();
+    } else if (_inlineable) {
       _load();
     } else {
       _loading = false;
@@ -103,6 +114,7 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
 
   @override
   void dispose() {
+    _video?.dispose();
     _audio?.dispose();
     _textCtrl?.dispose();
     super.dispose();
@@ -222,6 +234,106 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
       await p.setSourceDeviceFile(f.path);
       _audio = p;
     } catch (_) {}
+  }
+
+  // ── Video: streamed, not downloaded first ─────────────────────────────────
+  VideoPlayerController? _video;
+  bool _videoFailed = false;
+
+  /// Plays the video straight from the Drive: the platform player fetches it
+  /// in byte ranges (the content route answers 206), so playback starts after
+  /// the first few hundred KB instead of after the whole file. The device copy
+  /// is used when there is one (offline). If the player can't open it, the
+  /// screen falls back to "Open with…".
+  Future<void> _initVideo() async {
+    VideoPlayerController? c;
+    try {
+      final f = widget.file;
+      final saved = await _cache?.offline?.get(f, currentOnly: true);
+      if (saved != null) {
+        final tmp = await AccountTempFiles.file(_accountId, f.name);
+        await tmp.writeAsBytes(saved);
+        c = VideoPlayerController.file(tmp);
+      } else {
+        final client = _api.client;
+        c = VideoPlayerController.networkUrl(
+          Uri.parse('${client.baseUrl}/api/v1/files/${Uri.encodeComponent(f.id)}/content?inline=1'),
+          httpHeaders: {'Authorization': 'Bearer ${client.token}'},
+        );
+      }
+      c.addListener(_onVideoTick);
+      await c.initialize();
+      if (!mounted) {
+        await c.dispose();
+        return;
+      }
+      setState(() => _video = c);
+      await c.play();
+    } catch (_) {
+      c?.removeListener(_onVideoTick);
+      await c?.dispose();
+      if (mounted) setState(() => _videoFailed = true);
+    }
+  }
+
+  void _onVideoTick() {
+    if (mounted) setState(() {});
+  }
+
+  Widget _videoView() {
+    final c = _video;
+    if (c == null) {
+      return const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        CircularProgressIndicator(color: AppColors.green700),
+        SizedBox(height: 12),
+        Text('Starting video…', style: TextStyle(color: AppColors.muted, fontSize: 13)),
+      ]));
+    }
+    final v = c.value;
+    return Container(
+      color: Colors.black,
+      child: Column(children: [
+        Expanded(
+          child: GestureDetector(
+            onTap: () => v.isPlaying ? c.pause() : c.play(),
+            child: Center(
+              child: Stack(alignment: Alignment.center, children: [
+                AspectRatio(aspectRatio: v.aspectRatio > 0 ? v.aspectRatio : 16 / 9, child: VideoPlayer(c)),
+                if (v.isBuffering) const CircularProgressIndicator(color: Colors.white),
+                if (!v.isPlaying && !v.isBuffering)
+                  Container(
+                    decoration: const BoxDecoration(color: Colors.black45, shape: BoxShape.circle),
+                    child: const Icon(Icons.play_arrow, size: 64, color: Colors.white),
+                  ),
+              ]),
+            ),
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 16, 8),
+            child: Row(children: [
+              IconButton(
+                icon: Icon(v.isPlaying ? Icons.pause : Icons.play_arrow, color: Colors.white),
+                tooltip: v.isPlaying ? 'Pause' : 'Play',
+                onPressed: () => v.isPlaying ? c.pause() : c.play(),
+              ),
+              Text(_fmtDur(v.position), style: const TextStyle(fontSize: 12, color: Colors.white70)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: VideoProgressIndicator(c,
+                    allowScrubbing: true,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    colors: const VideoProgressColors(playedColor: AppColors.green700, bufferedColor: Colors.white38, backgroundColor: Colors.white12)),
+              ),
+              const SizedBox(width: 10),
+              Text(_fmtDur(v.duration), style: const TextStyle(fontSize: 12, color: Colors.white70)),
+            ]),
+          ),
+        ),
+      ]),
+    );
   }
 
   /// True while "Open with…" / Download is fetching the file: the buttons
@@ -566,6 +678,7 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
       );
     }
     if (_isAudio) return _audioView();
+    if (_isVideo && !_videoFailed) return _videoView();
     if (_isOffice) return _officeView();
     return _unsupportedView();
   }
