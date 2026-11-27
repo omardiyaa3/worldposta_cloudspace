@@ -67,7 +67,7 @@ void main() {
       await windowManager.setSize(const Size(1280, 832)); // 1280×800 of content → 2560×1600 on Retina (fits a laptop screen)
       await windowManager.center();
     }
-    final login = find.text('Advanced: use an access token');
+    final login = find.text('Sign in with an access token instead');
     final home = _text('Overview'); // visible on every screen size (the Recent list can be below the fold)
     await _wait(t, find.byWidgetPredicate((_) => login.evaluate().isNotEmpty || home.evaluate().isNotEmpty));
     if (login.evaluate().isNotEmpty) {
@@ -85,11 +85,11 @@ void main() {
     await _shot(t, '2_my_drive');
 
     await t.tap(_text('Projects').last);
-    await _wait(t, _text('Website Redesign Brief.docx'));
+    await _wait(t, _text('Website Redesign - Project Plan.docx'));
     await _shot(t, '3_folder');
 
     // The ⋯ menu of a file.
-    final row = find.ancestor(of: _text('Website Redesign Brief.docx'), matching: find.byType(InkWell)).first;
+    final row = find.ancestor(of: _text('Website Redesign - Project Plan.docx'), matching: find.byType(InkWell)).first;
     final more = find.descendant(of: find.ancestor(of: row, matching: find.byType(Row)).first, matching: find.byIcon(Icons.more_horiz));
     await t.tap(more.evaluate().isNotEmpty ? more.first : find.byIcon(Icons.more_horiz).first);
     await _wait(t, _text('Share'));
