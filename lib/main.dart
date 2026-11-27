@@ -19,6 +19,7 @@ import 'services/drive/tls_roots.dart';
 import 'screens/auth/drive_login_screen.dart';
 import 'screens/drive/drive_home_shell.dart';
 import 'services/reserved_region.dart';
+import 'widgets/auth_navigator_key.dart';
 
 final bool _isDesktop = Platform.isWindows || Platform.isMacOS || Platform.isLinux;
 bool _startMinimized = false;
@@ -128,7 +129,8 @@ class _CloudSpaceAppState extends State<CloudSpaceApp> with TrayListener, Window
   }
 
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
-  final _navigatorKey = GlobalKey<NavigatorState>();
+  /// Renewed on every sign-in/sign-out (see AuthNavigatorKey for why).
+  final _navigatorKey = AuthNavigatorKey();
 
   /// The server stopped accepting an account's token (expired, revoked,
   /// offboarded): that account was signed out — say so, and offer to sign in
@@ -234,7 +236,7 @@ class _CloudSpaceAppState extends State<CloudSpaceApp> with TrayListener, Window
       ],
       child: MaterialApp(
         scaffoldMessengerKey: _messengerKey,
-        navigatorKey: _navigatorKey,
+        navigatorKey: _navigatorKey.keyFor(loggedIn),
         title: 'Posta Drive',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightTheme,
