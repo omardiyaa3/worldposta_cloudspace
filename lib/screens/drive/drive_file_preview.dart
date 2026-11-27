@@ -224,9 +224,28 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
     } catch (_) {}
   }
 
+  /// True while "Open with…" / Download is fetching the file: the buttons
+  /// show it and further taps are ignored (each used to start another full
+  /// download of the same file).
+  bool _fetching = false;
+
+  /// [_ensureBytes] for a user action: one at a time, with the buttons
+  /// showing "Downloading…" while it runs. Null when one is already running.
+  Future<Uint8List?> _bytesForAction() async {
+    if (_bytes != null) return _bytes;
+    if (_fetching) return null;
+    setState(() => _fetching = true);
+    try {
+      return await _ensureBytes();
+    } finally {
+      if (mounted) setState(() => _fetching = false);
+    }
+  }
+
   Future<void> _download() async {
     try {
-      final bytes = await _ensureBytes();
+      final bytes = await _bytesForAction();
+      if (bytes == null) return;
       final isMobile = Platform.isIOS || Platform.isAndroid;
       final path = await FilePicker.platform.saveFile(dialogTitle: 'Save ${widget.file.name}', fileName: safeLocalFileName(widget.file.name), bytes: isMobile ? bytes : null);
       if (path == null) return;
@@ -239,10 +258,16 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
 
   Future<void> _openWithSystem() async {
     try {
-      final bytes = await _ensureBytes();
+      final bytes = await _bytesForAction();
+      if (bytes == null) return;
       final f = await AccountTempFiles.file(_accountId, widget.file.name);
       await f.writeAsBytes(bytes);
-      await OpenFilex.open(f.path);
+      final res = await OpenFilex.open(f.path);
+      if (res.type != ResultType.done) {
+        _snack(res.type == ResultType.noAppToOpen
+            ? 'No app on this device can open "${widget.file.name}".'
+            : 'Could not open: ${res.message}', err: true);
+      }
     } catch (e) {
       _snack('Could not open: ${_errorText(e)}', err: true);
     }
@@ -427,7 +452,7 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
             ),
           IconButton(icon: const Icon(Icons.history, color: AppColors.azure47), tooltip: 'Version history', onPressed: _showVersions),
           IconButton(icon: const Icon(Icons.comment_outlined, color: AppColors.azure47), tooltip: 'Comments', onPressed: _showComments),
-          IconButton(icon: const Icon(Icons.open_in_new, color: AppColors.azure47), tooltip: 'Open with…', onPressed: _openWithSystem),
+          IconButton(icon: const Icon(Icons.open_in_new, color: AppColors.azure47), tooltip: 'Open with…', onPressed: _fetching ? null : _openWithSystem),
           IconButton(icon: const Icon(Icons.download, color: AppColors.azure47), tooltip: 'Download', onPressed: _download),
         ],
       ),
@@ -564,7 +589,7 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
             )
           else if (_fromDevice || (_cache?.isOffline ?? false))
             ElevatedButton.icon(
-              onPressed: _openWithSystem,
+              onPressed: _fetching ? null : _openWithSystem,
               icon: const Icon(Icons.offline_pin, size: 18),
               label: const Text('Open the saved copy'),
               style: ElevatedButton.styleFrom(backgroundColor: AppColors.green800, foregroundColor: AppColors.white),
@@ -628,9 +653,16 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
           const Text('No inline preview for this type.', style: TextStyle(color: AppColors.muted, fontSize: 13)),
           const SizedBox(height: 16),
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            ElevatedButton.icon(onPressed: _openWithSystem, icon: const Icon(Icons.open_in_new, size: 18), label: const Text('Open with…'), style: ElevatedButton.styleFrom(backgroundColor: AppColors.green800, foregroundColor: AppColors.white)),
+            ElevatedButton.icon(
+                onPressed: _fetching ? null : _openWithSystem,
+                icon: _fetching
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.white))
+                    : const Icon(Icons.open_in_new, size: 18),
+                label: Text(_fetching ? 'Downloading ${widget.file.sizeFormatted}…' : 'Open with…'),
+                style: ElevatedButton.styleFrom(backgroundColor: AppColors.green800, foregroundColor: AppColors.white,
+                    disabledBackgroundColor: AppColors.green800.withValues(alpha: 0.75), disabledForegroundColor: AppColors.white)),
             const SizedBox(width: 12),
-            OutlinedButton.icon(onPressed: _download, icon: const Icon(Icons.download, size: 18), label: const Text('Download'), style: OutlinedButton.styleFrom(foregroundColor: AppColors.green700)),
+            OutlinedButton.icon(onPressed: _fetching ? null : _download, icon: const Icon(Icons.download, size: 18), label: const Text('Download'), style: OutlinedButton.styleFrom(foregroundColor: AppColors.green700)),
           ]),
         ]),
       );
