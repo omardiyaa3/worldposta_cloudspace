@@ -27,6 +27,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/drive_file.dart';
 import 'drive_api.dart';
+import 'drive_change_feed.dart';
 import 'drive_client.dart';
 import 'drive_sync_reconcile.dart';
 import 'folder_access.dart';
@@ -57,9 +58,17 @@ class DriveSyncService extends ChangeNotifier {
   final String accountId; // for the journal filename
   final SyncNetwork _network;
   /// [phone] overrides the platform check (tests).
-  DriveSyncService(this.api, this.accountId, {SyncNetwork network = const SyncNetwork(), bool? phone})
-      : _network = network,
-        _phone = phone ?? (Platform.isIOS || Platform.isAndroid);
+  DriveSyncService(this.api, this.accountId,
+      {SyncNetwork network = const SyncNetwork(),
+      bool? phone,
+      DriveChangeFeed Function(DriveSyncService s)? feedFactory,
+      this.tickEvery = const Duration(seconds: 30),
+      this.safetyScanEvery = const Duration(minutes: 15),
+      Future<Directory> Function()? logDir})
+      : _logDirFn = logDir ?? (() async => Directory('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}sync-logs')),
+        _network = network,
+        _phone = phone ?? (Platform.isIOS || Platform.isAndroid),
+        _feedFactory = feedFactory;
 
   // ── Wi-Fi only ──────────────────────────────────────────────────────────
   final bool _phone;
@@ -115,6 +124,25 @@ class DriveSyncService extends ChangeNotifier {
   Timer? _timer;
   StreamSubscription<FileSystemEvent>? _watch;
   Timer? _debounce;
+  DateTime? _firstPending; // first change waiting in the debounce
+  bool _rerun = false; // a change arrived while a sync was running
+
+  // ── live updates from the Drive (change feed) ────────────────────────────
+  // Immediate mode: local changes come from the file watcher, Drive changes
+  // from the change feed, both a couple of seconds after they happen. The
+  // 30 s timer then only does a full check every [safetyScanEvery] (or every
+  // tick while the feed is down, or after the computer slept).
+  final DriveChangeFeed Function(DriveSyncService s)? _feedFactory;
+  DriveChangeFeed? _feed;
+  bool _feedUp = false;
+  bool _feedLossLogged = false;
+  DateTime? _lastTick;
+  StreamSubscription<bool>? _desktopNetSub;
+  final Duration tickEvery; // 30 s (shorter in tests)
+  final Duration safetyScanEvery; // 15 min (shorter in tests)
+
+  /// True while the live connection to the Drive's change feed is up.
+  bool get liveUpdates => _feedUp;
 
   // ── configurable policy ─────────────────────────────────────────────────
   ConflictPolicy _conflict = ConflictPolicy.newestWins;
@@ -175,7 +203,86 @@ class DriveSyncService extends ChangeNotifier {
     debugPrint('[SYNC] $m');
     _log.add(m);
     if (_log.length > 400) _log.removeAt(0);
+    _fileLogQueue.add('${_stamp(DateTime.now())}  $m');
+    _fileLogTimer ??= Timer(const Duration(milliseconds: 500), _flushFileLog);
     notifyListeners(); // surface log lines live in the monitor
+  }
+
+  // ── log file (for "Export log") ──────────────────────────────────────────
+  // The on-screen log keeps the last 400 lines; the file keeps the history
+  // (about 2 MB, plus one older 2 MB file) so an export covers days of syncs.
+  final Future<Directory> Function() _logDirFn;
+  final List<String> _fileLogQueue = [];
+  Timer? _fileLogTimer;
+  Future<void>? _fileLogWrite;
+  bool _fileLogBroken = false;
+  static const _logFileMax = 2 * 1024 * 1024;
+
+  static String _stamp(DateTime t) {
+    String two(int x) => x.toString().padLeft(2, '0');
+    return '${t.year}-${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}:${two(t.second)}';
+  }
+
+  Future<File> _logFile() async {
+    final d = await _logDirFn();
+    await d.create(recursive: true);
+    return File('${d.path}${Platform.pathSeparator}${safeLocalFileName(accountId)}.log');
+  }
+
+  void _flushFileLog() {
+    _fileLogTimer?.cancel();
+    _fileLogTimer = null;
+    if (_fileLogQueue.isEmpty || _fileLogBroken) {
+      _fileLogQueue.clear();
+      return;
+    }
+    final lines = List<String>.of(_fileLogQueue);
+    _fileLogQueue.clear();
+    final prev = _fileLogWrite ?? Future<void>.value();
+    _fileLogWrite = prev.then((_) async {
+      try {
+        final f = await _logFile();
+        if (await f.exists() && await f.length() > _logFileMax) {
+          final old = File('${f.path}.1');
+          if (await old.exists()) await old.delete();
+          await f.rename(old.path);
+        }
+        await File(f.path).writeAsString('${lines.join('\n')}\n', mode: FileMode.append, flush: true);
+      } catch (_) {
+        _fileLogBroken = true; // no writable app folder (e.g. tests): screen log only
+      }
+    });
+  }
+
+  /// The whole sync log as text for "Export log": a short header (settings and
+  /// state, no credentials), then the saved history, oldest first.
+  Future<String> exportLog() async {
+    _flushFileLog();
+    try {
+      await _fileLogWrite;
+    } catch (_) {}
+    var history = '';
+    try {
+      final f = await _logFile();
+      final old = File('${f.path}.1');
+      if (await old.exists()) history += await old.readAsString();
+      if (await f.exists()) history += await f.readAsString();
+    } catch (_) {}
+    if (history.trim().isEmpty) history = '${_log.join('\n')}\n'; // file unavailable: the screen's lines
+    final b = StringBuffer()
+      ..writeln('Posta Drive sync log — exported ${_stamp(DateTime.now())}')
+      ..writeln('Device: ${Platform.operatingSystem} ${Platform.operatingSystemVersion}')
+      ..writeln('Server: ${api.client.baseUrl}')
+      ..writeln('Sync folder: ${_folder ?? '(none)'}')
+      ..writeln('Sync: ${_enabled ? 'on' : 'off'} · ${_periodic ? 'every ${_intervalSeconds}s' : 'immediate'} · ${_direction.name} · ${_conflict.name}'
+          '${_phone ? ' · Wi-Fi only: $_wifiOnly' : ''}')
+      ..writeln('Live updates: ${_periodic ? 'not used (timed mode)' : _feedUp ? 'connected' : 'not connected${(_feed?.lastProblem ?? '').isEmpty ? '' : ' (${_feed!.lastProblem})'}'}')
+      ..writeln('Not synced folders: ${_excluded.isEmpty ? '(none)' : _excluded.join(', ')}')
+      ..writeln('Status: $_status · last sync: ${_lastSync == null ? 'never' : _stamp(_lastSync!)}')
+      ..writeln('Last run: $_downloaded down, $_uploaded up, $_deleted removed, $_errors errors · ${_journal.length} items in journal')
+      ..writeln('─' * 60)
+      ..write(history);
+    return b.toString();
   }
 
   String get _journalPath => '$_folder${Platform.pathSeparator}.cloudspace_sync_$accountId.json';
@@ -297,11 +404,118 @@ class DriveSyncService extends ChangeNotifier {
     notifyListeners();
     _runSync();
     _timer?.cancel();
-    // Periodic mode: timer at the chosen interval. Immediate mode: file watcher
-    // drives syncs, with a 30s safety-net timer.
-    final period = _periodic ? _intervalSeconds : 30;
-    _timer = Timer.periodic(Duration(seconds: period), (_) => _runSync());
-    if (!_periodic) _startWatcher();
+    // Periodic mode: timer at the chosen interval, nothing else. Immediate
+    // mode: file watcher + Drive change feed drive syncs; the 30 s tick only
+    // runs the safety check (see [_tick]).
+    if (_periodic) {
+      _timer = Timer.periodic(Duration(seconds: _intervalSeconds), (_) => _runSync());
+    } else {
+      _lastTick = DateTime.now();
+      _timer = Timer.periodic(tickEvery, (_) => _tick());
+      _startWatcher();
+      _startFeed();
+    }
+  }
+
+  /// Immediate mode's 30 s tick: a full sync when the change feed is down
+  /// (polling, as before), when the last sync is [safetyScanEvery] old, or
+  /// when the tick came very late — the computer slept or the app was in the
+  /// background, so the connection is probably dead: reconnect too.
+  void _tick() {
+    final now = DateTime.now();
+    final last = _lastTick;
+    _lastTick = now;
+    if (last != null && now.difference(last) > tickEvery * 3) {
+      _log2('back after ${now.difference(last).inMinutes} min asleep — checking for changes');
+      _feed?.reconnectNow();
+      _requestSync(delay: const Duration(seconds: 1));
+      return;
+    }
+    final since = _lastSync == null ? null : now.difference(_lastSync!);
+    if (!_feedUp || since == null || since >= safetyScanEvery) unawaited(_runSync());
+  }
+
+  DriveChangeFeed _defaultFeed() => DriveChangeFeed(
+        client: api.client,
+        onChange: _onDriveChange,
+        onConnected: _onFeedConnected,
+        // The position lives for this app run only: every launch syncs in
+        // full anyway, and a saved number from before a server restore (or
+        // another server) could be ahead of the server's and, on Drive
+        // versions before 2026-11-29, silence the feed.
+        loadCursor: () async => null,
+        saveCursor: (_) async {},
+      );
+
+  void _startFeed() {
+    _feed?.stop();
+    _feed = (_feedFactory ?? (_) => _defaultFeed())(this);
+    _feedLossLogged = false;
+    _feed!.start();
+    // A network change (Wi-Fi back, VPN up, cable in) usually kills the
+    // connection silently: reconnect right away and check.
+    _desktopNetSub ??= _network.mobileDataOnlyChanges.listen((_) {
+      if (!_enabled || _periodic) return;
+      _feed?.reconnectNow();
+      _requestSync(delay: const Duration(seconds: 3));
+    }, onError: (_) {});
+  }
+
+  void _stopFeed() {
+    _feed?.stop();
+    _feed = null;
+    _feedUp = false;
+    _desktopNetSub?.cancel();
+    _desktopNetSub = null;
+  }
+
+  /// Wired to the change feed (public for tests that drive it by hand).
+  @visibleForTesting
+  void onDriveChangeForTest(DriveFeedEvent c) => _onDriveChange(c);
+  @visibleForTesting
+  void onFeedConnectedForTest(bool up) => _onFeedConnected(up);
+
+  void _onDriveChange(DriveFeedEvent c) {
+    if (!_enabled) return;
+    _requestSync();
+  }
+
+  void _onFeedConnected(bool up) {
+    final was = _feedUp;
+    _feedUp = up;
+    if (!_enabled) { // sync was stopped: the connection closing is expected
+      notifyListeners();
+      return;
+    }
+    if (up && !was) {
+      _feedLossLogged = false;
+      _log2('live updates on — Drive changes sync within seconds');
+      // Anything missed while disconnected is replayed by the server, but a
+      // check costs little and covers a replay that was cut short.
+      _requestSync(delay: const Duration(seconds: 2));
+    } else if (!up && was && !_feedLossLogged) {
+      _feedLossLogged = true;
+      final why = _feed?.lastProblem ?? '';
+      _log2('live updates paused${why.isEmpty ? '' : ' ($why)'} — checking every ${tickEvery.inSeconds} s until it reconnects');
+    }
+    notifyListeners();
+  }
+
+  /// Runs a sync [delay] after the last request, but never later than
+  /// [maxWait] after the first one waiting (a steady stream of changes can't
+  /// put it off forever). A request during a running sync queues one more.
+  void _requestSync({Duration delay = const Duration(seconds: 2), Duration maxWait = const Duration(seconds: 10)}) {
+    if (!_enabled || _folder == null) return;
+    final now = DateTime.now();
+    _firstPending ??= now;
+    var due = now.add(delay);
+    final latest = _firstPending!.add(maxWait);
+    if (due.isAfter(latest)) due = latest;
+    _debounce?.cancel();
+    _debounce = Timer(due.difference(now), () {
+      _firstPending = null;
+      unawaited(_runSync());
+    });
   }
 
   void stop() {
@@ -309,6 +523,8 @@ class DriveSyncService extends ChangeNotifier {
     _timer?.cancel();
     _timer = null;
     _stopWatcher();
+    _stopFeed();
+    _rerun = false;
     _status = 'Sync stopped';
     _persistConfig();
     notifyListeners();
@@ -339,8 +555,7 @@ class DriveSyncService extends ChangeNotifier {
       _watch = Directory(_folder!).watch(recursive: true).listen((e) {
         final name = e.path.split(Platform.pathSeparator).last;
         if (name.startsWith('.')) return;
-        _debounce?.cancel();
-        _debounce = Timer(const Duration(seconds: 2), _runSync);
+        _requestSync();
       });
     } catch (e) {
       _log2('watcher failed: $e');
@@ -349,6 +564,7 @@ class DriveSyncService extends ChangeNotifier {
 
   void _stopWatcher() {
     _debounce?.cancel();
+    _firstPending = null;
     _watch?.cancel();
     _watch = null;
   }
@@ -383,7 +599,12 @@ class DriveSyncService extends ChangeNotifier {
   }
 
   Future<void> _runSync() async {
-    if (_syncing || _folder == null) return;
+    if (_folder == null) return;
+    if (_syncing) {
+      _rerun = true; // a change came in mid-sync: check again when this one ends
+      return;
+    }
+    _rerun = false;
     _syncing = true; // claimed before the network check, so no second run slips in
     if (_phone && _wifiOnly) {
       try {
@@ -467,6 +688,10 @@ class DriveSyncService extends ChangeNotifier {
     _currentFile = '';
     _syncing = false;
     notifyListeners();
+    if (_rerun) {
+      _rerun = false;
+      _requestSync();
+    }
   }
 
   // Files that must never sync: hidden/dotfiles (incl. our journal), Microsoft
@@ -731,9 +956,11 @@ class DriveSyncService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _flushFileLog();
     _timer?.cancel();
     _netSub?.cancel();
     _stopWatcher();
+    _stopFeed();
     super.dispose();
   }
 }

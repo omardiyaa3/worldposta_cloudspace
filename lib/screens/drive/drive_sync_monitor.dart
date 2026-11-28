@@ -1,9 +1,33 @@
 // drive_sync_monitor.dart — live sync status, counters, and log.
 
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../config/theme.dart';
 import '../../services/drive/drive_sync_service.dart';
+
+/// Saves the whole sync log as a .txt file where the user picks.
+Future<void> exportSyncLog(BuildContext context, DriveSyncService s) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    final text = await s.exportLog();
+    final bytes = Uint8List.fromList(utf8.encode(text));
+    final n = DateTime.now();
+    String two(int x) => x.toString().padLeft(2, '0');
+    final name = 'Posta Drive sync log ${n.year}-${two(n.month)}-${two(n.day)} ${two(n.hour)}${two(n.minute)}.txt';
+    final mobile = Platform.isIOS || Platform.isAndroid;
+    final path = await FilePicker.platform.saveFile(dialogTitle: 'Save sync log', fileName: name, bytes: mobile ? bytes : null);
+    if (path == null) return;
+    if (!mobile) await File(path).writeAsBytes(bytes, flush: true);
+    messenger.showSnackBar(const SnackBar(content: Text('Sync log saved')));
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text('Couldn\'t save the sync log: $e')));
+  }
+}
 
 class DriveSyncMonitor extends StatelessWidget {
   const DriveSyncMonitor({super.key});
@@ -44,6 +68,17 @@ class DriveSyncMonitor extends StatelessWidget {
               const SizedBox(height: 4),
               Text(s.syncFolder!, style: const TextStyle(fontSize: 12, color: AppColors.body), overflow: TextOverflow.ellipsis),
             ],
+            if (s.isEnabled && !s.isPeriodic) ...[
+              const SizedBox(height: 6),
+              Row(children: [
+                Icon(Icons.circle, size: 8, color: s.liveUpdates ? AppColors.green700 : AppColors.muted),
+                const SizedBox(width: 6),
+                Expanded(child: Text(
+                  s.liveUpdates ? 'Live updates on: Drive changes sync within seconds' : 'Live updates reconnecting: checking every ${s.tickEvery.inSeconds} s',
+                  style: const TextStyle(fontSize: 12, color: AppColors.body),
+                )),
+              ]),
+            ],
             if (s.isSyncing && s.currentFile.isNotEmpty) ...[
               const SizedBox(height: 6),
               Text('Working on: ${s.currentFile}', style: const TextStyle(fontSize: 12, fontFamily: 'monospace', color: AppColors.green800), overflow: TextOverflow.ellipsis),
@@ -58,8 +93,16 @@ class DriveSyncMonitor extends StatelessWidget {
           ])),
           const SizedBox(height: 12),
           _card(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Sync Log', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.heading)),
-            const SizedBox(height: 8),
+            Row(children: [
+              const Expanded(child: Text('Sync Log', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.heading))),
+              TextButton.icon(
+                onPressed: () => exportSyncLog(context, s),
+                icon: const Icon(Icons.ios_share, size: 16),
+                label: const Text('Export'),
+                style: TextButton.styleFrom(foregroundColor: AppColors.green800, visualDensity: VisualDensity.compact),
+              ),
+            ]),
+            const SizedBox(height: 4),
             Container(
               height: 320,
               decoration: BoxDecoration(color: AppColors.grey96, borderRadius: BorderRadius.circular(8)),
