@@ -11,6 +11,7 @@
 // except for one-off files the user saves or opens (temp files, save dialogs),
 // which use [safeLocalFileName] to get a harmless name.
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -120,6 +121,43 @@ Future<void> ensureInsideRoot(String root, String target) async {
   if (!ctx.isWithin(realRoot, resolved)) {
     throw UnsafePathException('"$target" resolves to "$resolved", outside "$realRoot"');
   }
+}
+
+/// Files the operating system creates by itself that never sync: Finder's
+/// folder-icon file (its real name is "Icon" + a carriage return), Windows'
+/// thumbnail caches (Thumbs.db, and copies of it like "Thumbs.db:encryptable"
+/// that a Mac makes from an NTFS stream), desktop.ini, .DS_Store, the recycle
+/// bin and "System Volume Information" of a USB disk. Case-insensitive.
+bool isOsJunkName(String name) {
+  if (name == 'Icon\r') return true;
+  final l = name.toLowerCase();
+  if (l == 'thumbs.db' || l.startsWith('thumbs.db:') || l == 'ehthumbs.db' || l == 'ehthumbs_vista.db') return true;
+  return const {'desktop.ini', '.ds_store', r'$recycle.bin', 'system volume information', '.localized'}.contains(l);
+}
+
+/// Look-alike slashes some Windows code turns into real separators; the
+/// server refuses them (FULLWIDTH SOLIDUS / REVERSE SOLIDUS).
+const _lookalikeSeparators = '／＼';
+
+/// Why the Drive server will refuse [name] as a file or folder name, in words
+/// for the sync log, or null when it accepts it. Mirrors the server's
+/// ValidateName (Windows rules on every platform, so a name stored on the
+/// Drive always works on a Windows PC).
+String? serverRefusesName(String name) {
+  if (name.isEmpty || name == '.' || name == '..') return 'is not a valid name';
+  if (utf8.encode(name).length > 255) return 'is longer than 255 characters';
+  for (final r in name.runes) {
+    if (r < 0x20 || (r >= 0x7F && r <= 0x9F)) return 'contains an invisible control character';
+    final ch = String.fromCharCode(r);
+    if (ch == '/' || ch == '\\' || _lookalikeSeparators.contains(ch)) return 'contains a slash';
+    if (_windowsInvalid.contains(ch)) return 'contains "$ch"';
+  }
+  if (name.startsWith(' ')) return 'starts with a space';
+  if (name.endsWith(' ')) return 'ends with a space';
+  if (name.endsWith('.')) return 'ends with a dot';
+  final stem = name.split('.').first.toUpperCase();
+  if (_windowsReserved.contains(stem)) return 'is a name Windows reserves ($stem)';
+  return null;
 }
 
 /// A harmless single file name for [name], for files the user opens or saves

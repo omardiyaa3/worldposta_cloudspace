@@ -476,8 +476,30 @@ class DriveSyncService extends ChangeNotifier {
     if (name.startsWith('.')) return true;
     if (name.startsWith('~\$')) return true; // MS Office lock files
     if (name.endsWith('.tmp') || name.endsWith('~')) return true;
-    const junk = {'thumbs.db', 'desktop.ini', '.ds_store'};
-    return junk.contains(name.toLowerCase());
+    return isOsJunkName(name); // Finder's "Icon\r", Thumbs.db(:…), desktop.ini, .DS_Store…
+  }
+
+  // Local names the Drive server refuses (":" in "1:22 PM.gsheet", a trailing
+  // dot…) are reported once per path per app run instead of failing as an
+  // error on every sync cycle.
+  final Set<String> _reportedNameSkips = {};
+
+  /// True when the local item [rel] can't be uploaded because of its name (or
+  /// a parent folder's); logs why once. Items already in the journal exist on
+  /// the Drive under that name, so they are never held back.
+  bool _skipForServerName(String rel) {
+    if (_journal.containsKey(rel)) return false;
+    final parts = rel.split('/');
+    for (var i = 0; i < parts.length; i++) {
+      final why = serverRefusesName(parts[i]);
+      if (why == null) continue;
+      final bad = parts.take(i + 1).join('/');
+      if (_reportedNameSkips.add(bad)) {
+        _log2('SKIP $bad: the name $why, which Posta Drive doesn\'t allow — rename it to sync it');
+      }
+      return true;
+    }
+    return false;
   }
 
   Future<Map<String, LocalStat>> _scanLocal() async {
@@ -491,7 +513,9 @@ class DriveSyncService extends ChangeNotifier {
       final rel = e.path.substring(root.path.length).replaceAll(Platform.pathSeparator, '/').replaceFirst(RegExp('^/'), '');
       final name = rel.split('/').last;
       if (_ignoredName(name)) continue; // hidden, journal, Office lock files, OS junk
+      if (rel.split('/').any(isOsJunkName)) continue; // inside OS junk ($RECYCLE.BIN/…)
       if (isExcludedPath(rel, _excluded) && !_excluded.contains(rel)) continue; // inside a folder not synced
+      if (_skipForServerName(rel)) continue; // the Drive would refuse the name (or a parent's)
       if (e is Directory) {
         out[rel] = const LocalStat(isDir: true, size: 0, mtimeMs: 0);
       } else if (e is File) {
@@ -515,6 +539,9 @@ class DriveSyncService extends ChangeNotifier {
           continue;
         }
         if (_ignoredName(f.name)) continue; // don't sync Office lock files / OS junk
+        // Finder's folder-icon file ("Icon\r") that older syncs uploaded: the
+        // server stored it as an empty "Icon". Don't bring it back down.
+        if (!f.isDirectory && f.name == 'Icon' && f.sizeBytes == 0) continue;
         if (f.isPostaForm) continue; // forms open in Posta Form; there is no file to sync
         final rel = prefix.isEmpty ? f.name : '$prefix/${f.name}';
         out[rel] = f;

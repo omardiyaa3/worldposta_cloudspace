@@ -123,6 +123,87 @@ void main() {
     });
   });
 
+  group('names the Drive refuses / OS junk (sync log screenshot 28 Nov)', () {
+    test('OS junk is recognised', () {
+      for (final n in ['Icon\r', 'Thumbs.db', 'thumbs.db', 'Thumbs.db:encryptable', 'desktop.ini', '.DS_Store', r'$RECYCLE.BIN', 'System Volume Information']) {
+        expect(isOsJunkName(n), isTrue, reason: jsonEncode(n));
+      }
+      for (final n in ['Icon', 'Icons', 'Thumbs.docx', 'report.pdf', 'Icon\r.png']) {
+        expect(isOsJunkName(n), isFalse, reason: jsonEncode(n));
+      }
+    });
+    test('serverRefusesName mirrors the server', () {
+      final refused = {
+        'Copy of Goold - November 3, 2024, 1:22 AM.gsheet': 'contains ":"',
+        'Icon\r': 'invisible control character',
+        'a\u0085b': 'invisible control character',
+        'q?.txt': 'contains "?"',
+        'x／y': 'slash',
+        'trailing.': 'ends with a dot',
+        ' lead.txt': 'starts with a space',
+        'trail ': 'ends with a space',
+        'CON.txt': 'reserves',
+        'nul': 'reserves',
+        'a' * 256: 'longer than 255',
+        'é' * 128: 'longer than 255', // 256 bytes in UTF-8
+      };
+      refused.forEach((n, why) => expect(serverRefusesName(n), contains(why), reason: jsonEncode(n)));
+      for (final n in ['Gold.gsheet', 'Ünïcødé 名前.pdf', 'aux .txt', 'CONSOLE.txt', 'a..b', '.env', 'x' * 255]) {
+        expect(serverRefusesName(n), isNull, reason: jsonEncode(n));
+      }
+    });
+
+    test('sync skips them quietly: no upload attempts, no errors, one log line each', () async {
+      SharedPreferences.setMockInitialValues({});
+      final dir = await Directory.systemTemp.createTemp('sync_names');
+      File('${dir.path}/Icon\r').writeAsStringSync('');
+      File('${dir.path}/Thumbs.db:encryptable').writeAsStringSync('x');
+      File('${dir.path}/Report 1:22 PM.gsheet').writeAsStringSync('{}');
+      Directory('${dir.path}/bad:folder').createSync();
+      File('${dir.path}/bad:folder/inner.txt').writeAsStringSync('x');
+      Directory('${dir.path}/logo/World').createSync(recursive: true);
+      File('${dir.path}/logo/World/Icon\r').writeAsStringSync('');
+      File('${dir.path}/logo/World/Thumbs.db').writeAsStringSync('x');
+      final created = <String>[];
+      final api = DriveApi(DriveClient(
+        baseUrl: 'https://drive.test',
+        token: 'dk_test',
+        httpClient: MockClient((req) async {
+          const json = {'content-type': 'application/json'};
+          if (req.method == 'GET' && req.url.path == '/api/v1/files') {
+            // The Drive already holds an empty "Icon" an older sync uploaded.
+            final items = req.url.queryParameters['parent'] == 'root'
+                ? [{'id': 'i', 'kind': 'file', 'name': 'Icon', 'size_bytes': 0, 'updated_at': '2026-11-26T10:00:00Z'}]
+                : const [];
+            return http.Response(jsonEncode({'data': {'items': items}}), 200, headers: json);
+          }
+          if (req.method == 'POST' && req.url.path == '/api/v1/folders') {
+            final name = (jsonDecode(req.body) as Map)['name'] as String;
+            created.add('folder:$name');
+            return http.Response(jsonEncode({'data': {'id': 'f-$name', 'kind': 'folder', 'name': name}}), 201, headers: json);
+          }
+          created.add('${req.method} ${req.url.path}');
+          return http.Response('{"error":{"code":"bad_request","message":"x"}}', 400, headers: json);
+        }),
+      ));
+      final sync = DriveSyncService(api, 'acct', phone: false);
+      await sync.setSchedule(periodic: true, intervalSeconds: 3600);
+      await sync.setFolder(dir.path);
+      for (var run = 0; run < 2; run++) {
+        await sync.syncNow();
+      }
+      expect(created.where((c) => !c.startsWith('folder:')), isEmpty, reason: 'nothing to upload or download: $created');
+      expect(File('${dir.path}/Icon').existsSync(), isFalse, reason: 'old empty Icon not brought back down');
+      expect(sync.log.where((l) => l.startsWith('FAIL')), isEmpty);
+      expect(sync.log.where((l) => l.contains('could not confirm')), isEmpty);
+      final skips = sync.log.where((l) => l.startsWith('SKIP')).toList();
+      expect(skips.length, 2, reason: skips.join('\n')); // once per path across both runs
+      expect(skips.any((l) => l.contains('Report 1:22 PM.gsheet') && l.contains('contains ":"')), isTrue);
+      expect(skips.any((l) => l.contains('SKIP bad:folder:')), isTrue);
+      await dir.delete(recursive: true);
+    });
+  });
+
   group('sync with hostile names from the server', () {
     test('never writes or deletes outside the sync folder', () async {
       SharedPreferences.setMockInitialValues({});
