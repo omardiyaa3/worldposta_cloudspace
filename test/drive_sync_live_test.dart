@@ -203,6 +203,27 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  test('phone (no file watcher): every tick still checks, even with the feed up', () async {
+    SharedPreferences.setMockInitialValues({});
+    final drive = FakeDrive();
+    final dir = await Directory.systemTemp.createTemp('sync_phone');
+    final client = DriveClient(baseUrl: 'https://drive.test', token: 'dk_test', httpClient: drive.api);
+    final sync = DriveSyncService(DriveApi(client), 'acct',
+        phone: true, network: FakeNetwork(), tickEvery: const Duration(milliseconds: 400),
+        feedFactory: (s) => DriveChangeFeed(client: client, onChange: s.onDriveChangeForTest, onConnected: s.onFeedConnectedForTest,
+            loadCursor: () async => null, saveCursor: (_) async {}, newClient: () => drive.feed));
+    await sync.setSchedule(periodic: false);
+    await sync.setFolder(dir.path);
+    sync.start();
+    await until(() => sync.liveUpdates && !sync.isSyncing);
+    await Future<void>.delayed(const Duration(milliseconds: 2500));
+    final calls = drive.listCalls;
+    await Future<void>.delayed(const Duration(seconds: 2));
+    expect(drive.listCalls, greaterThan(calls), reason: 'no watcher on phones: ticks keep checking');
+    sync.stop();
+    await dir.delete(recursive: true);
+  }, skip: Platform.isIOS || Platform.isAndroid ? 'host-only' : null);
+
   test('a network change reconnects the feed at once and checks', () async {
     final net = FakeNetwork();
     final (sync, dir, drive) = await setUpSync(network: net);

@@ -432,7 +432,13 @@ class DriveSyncService extends ChangeNotifier {
       return;
     }
     final since = _lastSync == null ? null : now.difference(_lastSync!);
-    if (!_feedUp || since == null || since >= safetyScanEvery) unawaited(_runSync());
+    // The safety-only cadence needs BOTH sides pushed to us: Drive changes by
+    // the feed, local changes by the file watcher. Phones have no watcher
+    // (and a computer's can fail to start): there, every tick still checks,
+    // as before 1.0.14 — otherwise a change in the phone's folder could wait
+    // 15 minutes.
+    final localWatched = _watch != null;
+    if (!_feedUp || !localWatched || since == null || since >= safetyScanEvery) unawaited(_runSync());
   }
 
   DriveChangeFeed _defaultFeed() => DriveChangeFeed(
@@ -550,13 +556,19 @@ class DriveSyncService extends ChangeNotifier {
 
   void _startWatcher() {
     _stopWatcher();
-    if (_folder == null || Platform.isIOS || Platform.isAndroid) return;
+    if (_folder == null || _phone || Platform.isIOS || Platform.isAndroid) return;
     try {
       _watch = Directory(_folder!).watch(recursive: true).listen((e) {
         final name = e.path.split(Platform.pathSeparator).last;
         if (name.startsWith('.')) return;
         _requestSync();
-      });
+      }, onError: (Object e) {
+        // The watcher died (folder moved, too many files…): fall back to the
+        // 30 s checks rather than only the 15-minute safety scan.
+        _log2('watcher stopped: $e — checking every ${tickEvery.inSeconds} s');
+        _watch?.cancel();
+        _watch = null;
+      }, onDone: () => _watch = null);
     } catch (e) {
       _log2('watcher failed: $e');
     }
