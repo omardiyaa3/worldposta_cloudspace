@@ -18,6 +18,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart' as inapp;
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../config/layout.dart';
 import '../../config/theme.dart';
 import '../../models/drive_file.dart';
 import '../../services/drive/account_temp_files.dart';
@@ -206,6 +207,12 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
                         source: 'window.__wpSafeArea = true;',
                         injectionTime: inapp.UserScriptInjectionTime.AT_DOCUMENT_START,
                       ),
+                      // Android phones always get the editor's phone layout.
+                      if (isAndroidPhone(context))
+                        inapp.UserScript(
+                          source: officePhoneLayoutJs,
+                          injectionTime: inapp.UserScriptInjectionTime.AT_DOCUMENT_START,
+                        ),
                     ]),
                     initialSettings: inapp.InAppWebViewSettings(
                       javaScriptEnabled: true,

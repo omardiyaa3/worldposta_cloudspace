@@ -1,7 +1,7 @@
 name: cloudspace_app
 description: "CloudSpace - Your cloud, your way."
 publish_to: 'none'
-version: 1.0.14+39
+version: 1.0.15+40
 
 environment:
   sdk: ^3.9.2
@@ -34,7 +34,7 @@ dependencies:
   printing: ^5.14.3
   pdf: ^3.12.0
   cupertino_http: ^2.4.0
-  flutter_web_auth_2: ^4.1.0
+  flutter_web_auth_2: ^5.1.0
   app_links: ^7.2.2
   connectivity_plus: ^7.3.2
   path: ^1.9.0

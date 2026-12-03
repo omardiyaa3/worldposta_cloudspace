@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'config/layout.dart';
 import 'config/theme.dart';
 import 'services/drive/drive_account_manager.dart';
 import 'services/drive/drive_file_links.dart';
@@ -44,6 +45,7 @@ void main(List<String> args) async {
   }
 
   ReservedRegions.instance.start(); // iPhone Duo status bubble (iOS host)
+  await ScreenDensity.load(); // Android: phone or tablet by real size (layout.dart)
   runApp(const CloudSpaceApp());
 }
 

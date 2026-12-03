@@ -45,6 +45,23 @@ String _decode(String v) {
   return (action: base + (kept.isEmpty ? '' : '?${kept.join('&')}') + hash, fields: fields);
 }
 
+/// Runs before the editor's own scripts on an Android phone (layout.dart).
+/// Collabora shows its phone layout only when screen.width or screen.height is
+/// under 768 points, so a phone with a small Display size (769 pt wide) got the
+/// desktop layout. When both sides are 768 or more, screen.width reads 767.
+const String officePhoneLayoutJs = r'''
+(function(){
+  try {
+    var P = Screen.prototype, w = Object.getOwnPropertyDescriptor(P, 'width'), h = Object.getOwnPropertyDescriptor(P, 'height');
+    if (!w || !w.get || !h || !h.get) return;
+    Object.defineProperty(P, 'width', { configurable: true, enumerable: true, get: function () {
+      var a = w.get.call(this), b = h.get.call(this);
+      return (a >= 768 && b >= 768) ? 767 : a;
+    }});
+  } catch (e) {}
+})();
+''';
+
 /// True when [url] carries the WOPI token (so it should be POSTed).
 bool editorUrlHasToken(String url) => splitEditorUrl(url).fields.containsKey('access_token');
 
