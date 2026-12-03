@@ -12,6 +12,7 @@
 // to Posta Drive are handled here — "Share in Posta Drive" closes the form and
 // opens the app's own share sheet; any other Drive link just closes the form.
 
+import 'dart:collection' show UnmodifiableListView;
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
@@ -21,11 +22,13 @@ import 'package:open_filex/open_filex.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../config/layout.dart';
 import '../../config/theme.dart';
 import '../../models/drive_file.dart';
 import '../../services/drive/account_temp_files.dart';
 import '../../services/drive/drive_account_manager.dart';
 import '../../services/drive/drive_client.dart';
+import '../../services/drive/forms_phone_layout.dart';
 import '../../widgets/file_type_badge.dart';
 
 /// What the form screen asks the caller to do after it closes.
@@ -172,6 +175,14 @@ class _DriveFormScreenState extends State<DriveFormScreen> {
                   : Stack(children: [
                       inapp.InAppWebView(
                         initialUrlRequest: inapp.URLRequest(url: inapp.WebUri(_url!)),
+                        // Android phones always get Posta Form's phone layout.
+                        initialUserScripts: UnmodifiableListView<inapp.UserScript>([
+                          if (isAndroidPhone(context))
+                            inapp.UserScript(
+                              source: formsPhoneViewportJs,
+                              injectionTime: inapp.UserScriptInjectionTime.AT_DOCUMENT_START,
+                            ),
+                        ]),
                         initialSettings: inapp.InAppWebViewSettings(
                           javaScriptEnabled: true,
                           transparentBackground: true,

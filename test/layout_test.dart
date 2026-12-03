@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cloudspace_app/config/layout.dart';
+import 'package:cloudspace_app/services/drive/forms_phone_layout.dart';
 import 'package:cloudspace_app/services/drive/office_launch.dart';
 
 void main() {
@@ -79,5 +80,11 @@ void main() {
   test('editor phone-layout script only narrows screens 768+ on both sides', () {
     expect(officePhoneLayoutJs, contains('a >= 768 && b >= 768'));
     expect(officePhoneLayoutJs, contains('767'));
+  });
+
+  test('forms phone viewport: 767 wide only in portrait at 768+ (Posta Form md = 768)', () {
+    expect(formsPhoneViewportJs, contains('w >= 768 && w <= h'));
+    expect(formsPhoneViewportJs, contains("'width=767'"));
+    expect(formsPhoneViewportJs, contains('data-wp-orig'), reason: 'landscape restores the page viewport');
   });
 }
