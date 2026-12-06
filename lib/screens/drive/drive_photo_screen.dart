@@ -26,9 +26,11 @@ import '../../services/drive/drive_account_manager.dart';
 import '../../services/drive/posta_photo.dart';
 
 class DrivePhotoScreen extends StatefulWidget {
-  /// The picture to edit; null opens Posta Photo's home (New → Photo).
+  /// The picture to edit; null makes a new blank picture (New → Photo) in
+  /// folder [folderId] (My Drive if null).
   final DriveFile? file;
-  const DrivePhotoScreen({super.key, this.file});
+  final String? folderId;
+  const DrivePhotoScreen({super.key, this.file, this.folderId});
 
   @override
   State<DrivePhotoScreen> createState() => _DrivePhotoScreenState();
@@ -46,7 +48,7 @@ class _DrivePhotoScreenState extends State<DrivePhotoScreen> {
 
   bool get _useBrowser => Platform.isWindows;
 
-  String get _url => '$_server${photoPath(widget.file)}';
+  String get _url => '$_server${photoPath(widget.file, folderId: widget.folderId)}';
 
   @override
   void initState() {
@@ -118,7 +120,7 @@ class _DrivePhotoScreenState extends State<DrivePhotoScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final title = _title ?? (widget.file == null ? 'Posta Photo' : 'Picture');
+    final title = _title ?? (widget.file == null ? 'New picture' : 'Picture');
     return Scaffold(
       backgroundColor: AppColors.grey98,
       appBar: AppBar(

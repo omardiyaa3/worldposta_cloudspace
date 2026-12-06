@@ -50,10 +50,10 @@ Future<void> openDriveFile(BuildContext context, DriveFile f) async {
   ));
 }
 
-/// Opens [file] in Posta Photo, the picture editor (or, with no file, its
-/// home: New → Photo).
-Future<void> openDrivePhoto(BuildContext context, {DriveFile? file}) async {
-  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => DrivePhotoScreen(file: file)));
+/// Opens [file] in Posta Photo, the picture editor (or, with no file, a new
+/// blank picture in folder [folderId]: New → Photo).
+Future<void> openDrivePhoto(BuildContext context, {DriveFile? file, String? folderId}) async {
+  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => DrivePhotoScreen(file: file, folderId: folderId)));
 }
 
 /// Keeps a device copy of an Office file opened in the editor (the editor

@@ -157,7 +157,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
               if (_formsOn)
                 _NewTile(icon: const FormFileIcon(size: 30), tint: FormFileIcon.lime, label: 'Form', onTap: () => go(ctx, _createForm)),
               if (_photoOn)
-                _NewTile(icon: const Icon(Icons.photo_outlined, color: AppColors.green800, size: 28), tint: AppColors.green700, label: 'Photo', onTap: () => go(ctx, () => openDrivePhoto(context))),
+                _NewTile(icon: const Icon(Icons.photo_outlined, color: AppColors.green800, size: 28), tint: AppColors.green700, label: 'Photo', onTap: () => go(ctx, () => openDrivePhoto(context, folderId: _parentId))),
             ]),
             const SizedBox(height: 6),
             Align(

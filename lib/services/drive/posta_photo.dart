@@ -30,9 +30,9 @@ bool editableInPhoto(DriveFile f) {
 bool opensOnlyInPhoto(DriveFile f) => !f.isDirectory && _onlyInPhoto.contains(f.extension);
 
 /// The editor's path on Drive's address (a project opens as a project);
-/// null for Posta Photo's home.
-String photoPath(DriveFile? f) {
-  if (f == null) return '/photo/';
+/// with no file, New → Photo: a blank picture in folder [folderId].
+String photoPath(DriveFile? f, {String? folderId}) {
+  if (f == null) return folderId == null ? '/photo/new' : '/photo/new?folder=${Uri.encodeComponent(folderId)}';
   final page = f.extension == 'postaphoto' ? 'project' : 'edit';
   return '/photo/$page/${Uri.encodeComponent(f.id)}';
 }
