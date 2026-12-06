@@ -41,6 +41,9 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
   bool _loadingUrl = true;
   bool _pageLoading = true;
   bool _opened = false; // Windows: launched in the external browser
+  bool _loadFailed = false; // the editor page failed to load in the webview
+  // (old Android ≤ 7.0: the system WebView has no Let's Encrypt root, so the
+  // TLS handshake to the editor host fails) — fall back to the browser.
 
   // Windows webviews (WebView2) are unreliable — open Collabora in the real
   // browser. The WOPI URL is self-contained (token embedded), so it just works.
@@ -192,6 +195,8 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
               ? _errorView()
               : _useBrowser
               ? _browserView()
+              : _loadFailed
+              ? _browserView(failed: true)
               // SafeArea (bottom): the editor stops above the iPhone home bar, so
               // its bottom toolbar can be tapped. window.__wpSafeArea tells the
               // server's editor styles (wp-drive-share.js) not to add room there.
@@ -252,7 +257,22 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
                       if (mounted) setState(() => _pageLoading = false);
                     },
                     onReceivedError: (controller, request, error) {
-                      if (request.isForMainFrame == true && mounted) setState(() => _pageLoading = false);
+                      // The editor's own page failed to load. The usual cause
+                      // on old Android (≤ 7.0) is that the system WebView's
+                      // trust store has no Let's Encrypt root, so the TLS
+                      // handshake to the editor host fails; the browser (which
+                      // ships its own, current root store) still opens it. So
+                      // rather than leave a blank page, fall back to the
+                      // browser. CANCELLED is a navigation we stopped on
+                      // purpose (a link out of the editor), not a failure.
+                      if (!mounted ||
+                          request.isForMainFrame != true ||
+                          _loadFailed ||
+                          error.type == inapp.WebResourceErrorType.CANCELLED) {
+                        return;
+                      }
+                      setState(() { _pageLoading = false; _loadFailed = true; });
+                      _openInBrowser();
                     },
                     // No onReceivedServerTrustAuthRequest: the system's
                     // certificate checks apply (an invalid certificate fails
@@ -271,7 +291,7 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
     );
   }
 
-  Widget _browserView() => Center(
+  Widget _browserView({bool failed = false}) => Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -280,7 +300,9 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
             Text(
               _opened
                   ? '“${widget.file.name}” is open in your browser.\nEdits save back to your Drive automatically.'
-                  : 'Ready to open in your browser.',
+                  : failed
+                      ? 'This device can’t open the editor inside the app.\nOpening “${widget.file.name}” in your browser…'
+                      : 'Ready to open in your browser.',
               style: const TextStyle(color: AppColors.body, fontSize: 14),
               textAlign: TextAlign.center,
             ),
