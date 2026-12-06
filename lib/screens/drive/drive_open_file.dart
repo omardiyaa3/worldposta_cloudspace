@@ -1,6 +1,6 @@
 // drive_open_file.dart — one rule for opening a Drive file, used by every list
-// (files, search, dashboard): Office formats open in Collabora, everything
-// else in the preview. Same set as the web app (OfficeEditModal OFFICE_EXTS),
+// (files, search, dashboard): Office formats open in Collabora, pictures in
+// Posta Photo (when the Drive offers it), everything else in the preview. Same set as the web app (OfficeEditModal OFFICE_EXTS),
 // so e.g. CSV opens as a spreadsheet on every client.
 import 'dart:async';
 
@@ -13,6 +13,8 @@ import '../../services/drive/drive_cache.dart';
 import 'drive_file_preview.dart';
 import 'drive_form_screen.dart';
 import 'drive_office_editor.dart';
+import 'drive_photo_screen.dart';
+import '../../services/drive/posta_photo.dart';
 import 'drive_share_sheet.dart';
 
 const Set<String> driveOfficeExtensions = {
@@ -26,18 +28,32 @@ bool isDriveOfficeFile(DriveFile f) => !f.isDirectory && driveOfficeExtensions.c
 /// Opens [f] in the Office editor or the preview. Folders are the caller's job.
 /// Offline, Office files open in the preview too, which shows the copy kept on
 /// this device (the editor needs a connection).
-Future<void> openDriveFile(BuildContext context, DriveFile f) {
+Future<void> openDriveFile(BuildContext context, DriveFile f) async {
   if (f.isPostaForm) return openDriveForm(context, file: f);
   DriveCache? cache;
   try {
     cache = context.read<DriveCache>();
   } catch (_) {}
+  // Pictures (and Photoshop documents, Posta Photo projects) open in Posta
+  // Photo, the picture editor, when this Drive offers it; offline, pictures
+  // keep the preview of the copy on this device.
+  if (editableInPhoto(f) && !(cache?.isOffline ?? false)) {
+    final api = context.read<DriveAccountManager>().activeApi;
+    if (api != null && await api.photoEnabled() && context.mounted) return openDrivePhoto(context, file: f);
+    if (!context.mounted) return;
+  }
   final office = isDriveOfficeFile(f);
   final offline = cache?.isOffline ?? false;
   if (office && !offline && cache != null) _keepCopy(context, cache, f);
-  return Navigator.of(context).push(MaterialPageRoute(
+  await Navigator.of(context).push(MaterialPageRoute(
     builder: (_) => office && !offline ? DriveOfficeEditor(file: f) : DriveFilePreview(file: f),
   ));
+}
+
+/// Opens [file] in Posta Photo, the picture editor (or, with no file, its
+/// home: New → Photo).
+Future<void> openDrivePhoto(BuildContext context, {DriveFile? file}) async {
+  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => DrivePhotoScreen(file: file)));
 }
 
 /// Keeps a device copy of an Office file opened in the editor (the editor

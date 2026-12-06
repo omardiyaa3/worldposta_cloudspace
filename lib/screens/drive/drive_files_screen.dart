@@ -22,7 +22,9 @@ import '../../services/drive/drive_offline_store.dart' show isOfflineError;
 import '../../services/drive/drive_client.dart';
 import '../../services/drive/safe_paths.dart';
 import '../../widgets/file_type_badge.dart';
+import 'drive_file_preview.dart';
 import 'drive_open_file.dart';
+import '../../services/drive/posta_photo.dart';
 import 'drive_file_actions.dart';
 import 'drive_file_sheets.dart';
 import 'drive_share_sheet.dart';
@@ -106,6 +108,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
     _load();
     _loadPinned();
     _api.formsEnabled().then((on) { if (mounted && on != _formsOn) setState(() => _formsOn = on); });
+    _api.photoEnabled().then((on) { if (mounted && on != _photoOn) setState(() => _photoOn = on); });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       widget.onRefreshReady?.call(_refresh);
       widget.onNewMenuReady?.call(_showNewMenu);
@@ -114,6 +117,10 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
 
   /// Whether this Drive offers Posta Form (the "Form" tile in New).
   bool _formsOn = false;
+
+  /// Whether this Drive offers Posta Photo ("Photo" in New, "Edit in Posta
+  /// Photo" on pictures).
+  bool _photoOn = false;
 
   /// The "New" menu — shared by the header buttons and the sidebar "New"
   /// button: a tidy grid (Upload, Folder, then Document / Spreadsheet /
@@ -149,6 +156,8 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
               _NewTile(icon: FileTypeBadge(extension: 'pptx', size: 30), tint: getFileTypeColor('pptx'), label: 'Presentation', onTap: () => go(ctx, () => _createOffice('pptx', 'Presentation'))),
               if (_formsOn)
                 _NewTile(icon: const FormFileIcon(size: 30), tint: FormFileIcon.lime, label: 'Form', onTap: () => go(ctx, _createForm)),
+              if (_photoOn)
+                _NewTile(icon: const Icon(Icons.photo_outlined, color: AppColors.green800, size: 28), tint: AppColors.green700, label: 'Photo', onTap: () => go(ctx, () => openDrivePhoto(context))),
             ]),
             const SizedBox(height: 6),
             Align(
@@ -1228,6 +1237,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
   void _onMenuAction(String v, DriveFile f) {
     switch (v) {
       case 'open': _open(f);
+      case 'preview': Navigator.of(context).push(MaterialPageRoute(builder: (_) => DriveFilePreview(file: f)));
       case 'download': _download(f);
       case 'share': _share(f);
       case 'rename': _rename(f);
@@ -1258,6 +1268,8 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
         ]
       : [
           if (!f.isDirectory) const PopupMenuItem(value: 'open', child: Row(children: [Icon(Icons.open_in_new, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Open')])),
+          // Pictures open in Posta Photo; the app's own preview stays here.
+          if (_photoOn && editableInPhoto(f) && !opensOnlyInPhoto(f)) const PopupMenuItem(value: 'preview', child: Row(children: [Icon(Icons.visibility_outlined, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Preview')])),
           if (!f.isDirectory && !f.isPostaForm) const PopupMenuItem(value: 'download', child: Row(children: [Icon(Icons.download, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Download')])),
           if (_canManage(f)) const PopupMenuItem(value: 'share', child: Row(children: [Icon(Icons.share, size: 16, color: AppColors.body), SizedBox(width: 8), Text('Share')])),
           PopupMenuItem(value: 'star', child: Row(children: [Icon(f.isStarred ? Icons.star : Icons.star_outline, size: 16, color: f.isStarred ? AppColors.fileSketch : AppColors.body), const SizedBox(width: 8), Text(f.isStarred ? 'Unstar' : 'Star')])),

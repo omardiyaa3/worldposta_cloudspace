@@ -871,6 +871,23 @@ class DriveApi {
     }
   }
 
+  // ── Posta Photo ─────────────────────────────────────────────────────────
+
+  bool? _photoEnabled;
+
+  /// Whether this Drive offers Posta Photo, the picture editor at /photo/
+  /// (cached per session; a failure is not cached).
+  Future<bool> photoEnabled() async {
+    if (_photoEnabled != null) return _photoEnabled!;
+    try {
+      final data = await _c.get('/api/v1/photo/enabled');
+      _photoEnabled = (data as Map?)?['enabled'] == true;
+    } catch (_) {
+      return false;
+    }
+    return _photoEnabled!;
+  }
+
   // ── Posta Form ──────────────────────────────────────────────────────────
 
   bool? _formsEnabled;
