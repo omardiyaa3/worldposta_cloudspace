@@ -42,8 +42,55 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
   bool _pageLoading = true;
   bool _opened = false; // Windows: launched in the external browser
   bool _loadFailed = false; // the editor page failed to load in the webview
-  // (old Android ≤ 7.0: the system WebView has no Let's Encrypt root, so the
-  // TLS handshake to the editor host fails) — fall back to the browser.
+  // — fall back to the browser rather than show a blank page.
+
+  // ── TEMPORARY diagnostics (remove before release) ──────────────────────
+  // Capture the real failure on a device: engine/user-agent, JS errors that
+  // blank the page, console output and load errors. A bug icon in the app bar
+  // shows them, and they auto-pop if the page is still blank after 10 s.
+  final List<String> _diag = [];
+  bool _diagShown = false;
+  static String _redact(String s) => s
+      .replaceAll(RegExp(r'access_token[^&\s"]*', caseSensitive: false), 'access_token=<redacted>')
+      .replaceAll(RegExp(r'[A-Za-z0-9._\-]{40,}'), '<redacted>');
+  void _addDiag(String s) {
+    if (!mounted) return;
+    setState(() => _diag.add(_redact(s)));
+  }
+
+  void _showDiag() {
+    _diagShown = true;
+    showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Editor diagnostics'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              _diag.isEmpty ? 'No messages captured yet.' : _diag.join('\n\n'),
+              style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+            ),
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+      ),
+    );
+  }
+
+  static const String _diagJs = r'''
+(function(){
+  function send(t){ try{ window.flutter_inappwebview.callHandler('wpdiag', String(t)); }catch(e){} }
+  send('UA: ' + navigator.userAgent);
+  try{ send('crossOriginIsolated=' + window.crossOriginIsolated + ' SharedArrayBuffer=' + (typeof SharedArrayBuffer!=='undefined') + ' WebAssembly=' + (typeof WebAssembly!=='undefined')); }catch(e){}
+  window.addEventListener('error', function(e){
+    send('JS ERROR: ' + (e && e.message || '') + ' @ ' + (e && e.filename || '') + ':' + (e && e.lineno || '') + ':' + (e && e.colno || ''));
+  }, true);
+  window.addEventListener('unhandledrejection', function(e){
+    try{ send('PROMISE REJECT: ' + ((e.reason && (e.reason.message || e.reason)) || '')); }catch(_){ send('PROMISE REJECT'); }
+  });
+})();
+''';
 
   // Windows webviews (WebView2) are unreliable — open Collabora in the real
   // browser. The WOPI URL is self-contained (token embedded), so it just works.
@@ -117,7 +164,15 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
       final res = await api.wopiEditUrl(widget.file.id);
       if (!mounted) return;
       setState(() { _url = res.url; _loadingUrl = false; });
-      if (_useBrowser) await _openInBrowser();
+      if (_useBrowser) {
+        await _openInBrowser();
+      } else {
+        // TEMP diagnostics: if the editor is still blank after 10 s, surface
+        // whatever we captured so we can see the real failure on-device.
+        Timer(const Duration(seconds: 10), () {
+          if (mounted && _pageLoading && !_diagShown) _showDiag();
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -181,6 +236,8 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
         foregroundColor: AppColors.heading,
         elevation: 0,
         actions: [
+          // TEMPORARY: tap to see editor diagnostics (remove before release).
+          IconButton(icon: const Icon(Icons.bug_report_outlined, color: AppColors.muted), tooltip: 'Diagnostics', onPressed: _showDiag),
           if (_url != null)
             IconButton(icon: const Icon(Icons.open_in_browser, color: AppColors.azure47), tooltip: 'Open in browser', onPressed: _openInBrowser),
         ],
@@ -208,6 +265,11 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
                         : null,
                     initialUrlRequest: _postLaunch ? null : inapp.URLRequest(url: inapp.WebUri(_url!)),
                     initialUserScripts: UnmodifiableListView<inapp.UserScript>([
+                      // TEMPORARY diagnostics (remove before release).
+                      inapp.UserScript(
+                        source: _diagJs,
+                        injectionTime: inapp.UserScriptInjectionTime.AT_DOCUMENT_START,
+                      ),
                       inapp.UserScript(
                         source: 'window.__wpSafeArea = true;',
                         injectionTime: inapp.UserScriptInjectionTime.AT_DOCUMENT_START,
@@ -230,7 +292,24 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
                         : inapp.NavigationActionPolicy.CANCEL,
                     // New windows (window.open, target=_blank): never open one.
                     onCreateWindow: (controller, action) async => false,
+                    // TEMPORARY diagnostics (remove before release).
+                    onConsoleMessage: (controller, msg) {
+                      _addDiag('console[${msg.messageLevel}]: ${msg.message}');
+                    },
+                    onReceivedHttpError: (controller, request, response) {
+                      if (request.isForMainFrame == true) {
+                        _addDiag('HTTP ${response.statusCode} on main frame: ${request.url}');
+                      }
+                    },
                     onWebViewCreated: (controller) {
+                      // TEMPORARY diagnostics (remove before release).
+                      controller.addJavaScriptHandler(
+                        handlerName: 'wpdiag',
+                        callback: (args) {
+                          _addDiag(args.isNotEmpty ? args.first.toString() : '');
+                          return null;
+                        },
+                      );
                       controller.addJavaScriptHandler(
                         handlerName: 'officeBack',
                         callback: (args) {
@@ -257,6 +336,8 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
                       if (mounted) setState(() => _pageLoading = false);
                     },
                     onReceivedError: (controller, request, error) {
+                      // TEMPORARY diagnostics (remove before release).
+                      _addDiag('loadError mainFrame=${request.isForMainFrame} type=${error.type} desc=${error.description} url=${request.url}');
                       // The editor's own page failed to load. The usual cause
                       // on old Android (≤ 7.0) is that the system WebView's
                       // trust store has no Let's Encrypt root, so the TLS
