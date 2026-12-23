@@ -11,6 +11,7 @@ import '../../config/drive_constants.dart';
 import '../../config/theme.dart';
 import '../../services/drive/drive_account_manager.dart';
 import '../../services/drive/drive_client.dart';
+import '../../services/drive/drive_sync_manager.dart';
 import '../../services/drive/drive_sync_service.dart';
 import 'drive_sync_config.dart';
 import 'drive_sync_folders.dart';
@@ -172,6 +173,7 @@ class DriveSettingsScreen extends StatelessWidget {
                 label: const Text('Sync Options', style: TextStyle(color: AppColors.green700)),
               ),
             ]),
+            _backupFolders(context),
           ]),
         const SizedBox(height: 16),
         _card('About', Icons.info_outline, [
@@ -183,6 +185,113 @@ class DriveSettingsScreen extends StatelessWidget {
           ]),
         ]),
       ],
+    );
+  }
+
+  // ── extra "back up a folder" pairings (Google's "Computers" idea) ──────────
+
+  /// Desktop-only: back up more computer folders, each to its own Drive folder.
+  Widget _backupFolders(BuildContext context) {
+    if (Platform.isIOS || Platform.isAndroid) return const SizedBox.shrink();
+    DriveSyncManager? mgr;
+    try {
+      mgr = context.watch<DriveSyncManager>();
+    } catch (_) {}
+    if (mgr == null) return const SizedBox.shrink();
+    final folders = mgr.backupFolders;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 20),
+      const Divider(height: 1, color: AppColors.grey91),
+      const SizedBox(height: 16),
+      const Text('Other folders on this computer',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.heading)),
+      const SizedBox(height: 4),
+      const Text(
+        'Back up more folders from this computer. Each one keeps its own place in Drive '
+        '(under “Computers”), so nothing is copied twice.',
+        style: TextStyle(fontSize: 11, color: AppColors.muted),
+      ),
+      const SizedBox(height: 12),
+      if (folders.isEmpty)
+        const Padding(
+          padding: EdgeInsets.only(bottom: 4),
+          child: Text('No extra folders yet.', style: TextStyle(fontSize: 12, color: AppColors.muted)),
+        )
+      else
+        ...folders.map((s) => _backupRow(context, mgr!, s)),
+      const SizedBox(height: 8),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton.icon(
+          onPressed: () => _addBackupFolder(context, mgr!),
+          icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+          label: const Text('Add folder'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: AppColors.green800,
+            side: const BorderSide(color: AppColors.green800),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+        ),
+      ),
+    ]);
+  }
+
+  Widget _backupRow(BuildContext context, DriveSyncManager mgr, DriveSyncService s) {
+    final name = s.syncFolder == null ? '—' : s.syncFolder!.split(Platform.pathSeparator).last;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(children: [
+        const Icon(Icons.folder_outlined, size: 18, color: AppColors.green700),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: AppColors.heading)),
+            Text(s.status, style: const TextStyle(fontSize: 11, color: AppColors.muted)),
+          ]),
+        ),
+        TextButton.icon(
+          onPressed: () => _removeBackupFolder(context, mgr, s, name),
+          icon: const Icon(Icons.close, size: 16, color: AppColors.filePdf),
+          label: const Text('Remove', style: TextStyle(color: AppColors.filePdf)),
+        ),
+      ]),
+    );
+  }
+
+  Future<void> _addBackupFolder(BuildContext context, DriveSyncManager mgr) async {
+    final path = await FilePicker.platform.getDirectoryPath(dialogTitle: 'Choose a folder to back up');
+    if (path == null || !context.mounted) return;
+    final err = await mgr.addFolder(path);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(err ?? 'Backing up ${path.split(Platform.pathSeparator).last} to Drive'),
+      backgroundColor: err != null ? AppColors.filePdf : AppColors.green700,
+    ));
+  }
+
+  Future<void> _removeBackupFolder(BuildContext context, DriveSyncManager mgr, DriveSyncService s, String name) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Stop backing up this folder?'),
+        content: Text(
+          '“$name” will stop syncing. Your files stay on this computer and in Drive — only the sync link is removed.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.filePdf, foregroundColor: AppColors.white),
+            child: const Text('Stop syncing'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await mgr.removeFolder(s);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Stopped backing up $name'), backgroundColor: AppColors.green700),
     );
   }
 

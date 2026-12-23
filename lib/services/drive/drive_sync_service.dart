@@ -56,10 +56,16 @@ class SyncNetwork {
 class DriveSyncService extends ChangeNotifier {
   final DriveApi api;
   final String accountId; // for the journal filename
+  /// Namespaces this pairing's stored config and journal so several
+  /// DriveSyncService instances can run for one account without colliding.
+  /// Empty string = the original/primary pairing (keys unchanged → no
+  /// migration for existing users); extra backup folders use "1", "2", …
+  final String slotId;
   final SyncNetwork _network;
   /// [phone] overrides the platform check (tests).
   DriveSyncService(this.api, this.accountId,
-      {SyncNetwork network = const SyncNetwork(),
+      {this.slotId = '',
+      SyncNetwork network = const SyncNetwork(),
       bool? phone,
       DriveChangeFeed Function(DriveSyncService s)? feedFactory,
       this.tickEvery = const Duration(seconds: 30),
@@ -285,9 +291,28 @@ class DriveSyncService extends ChangeNotifier {
     return b.toString();
   }
 
-  String get _journalPath => '$_folder${Platform.pathSeparator}.cloudspace_sync_$accountId.json';
+  String get _journalPath => slotId.isEmpty
+      ? '$_folder${Platform.pathSeparator}.cloudspace_sync_$accountId.json'
+      : '$_folder${Platform.pathSeparator}.cloudspace_sync_${accountId}_s$slotId.json';
 
-  String _pk(String k) => 'sync_${accountId}_$k';
+  String _pk(String k) => slotId.isEmpty ? 'sync_${accountId}_$k' : 'sync_${accountId}_s${slotId}_$k';
+
+  // A top-level Drive folder this pairing must ignore. Set by the sync manager
+  // on the whole-Drive (root) pairing so the "Computers" backup area — which is
+  // synced as its own separate folders — is never also pulled into the mirror.
+  // Only applies when this pairing syncs the Drive root (_remoteParentId null).
+  String? _reservedTop;
+
+  /// The reserved top-level Drive folder, if any (for tests/diagnostics).
+  String? get reservedTopFolder => _reservedTop;
+
+  /// Ignore a top-level Drive folder (used for the backup area). null clears it.
+  void setReservedTopFolder(String? name) {
+    _reservedTop = (name == null || name.isEmpty) ? null : name;
+  }
+
+  bool _isReservedTop(String rel) =>
+      _reservedTop != null && _remoteParentId == null && rel.split('/').first == _reservedTop;
 
   /// Restore persisted config and resume if it was enabled.
   Future<void> init() async {
@@ -554,6 +579,28 @@ class DriveSyncService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Stop this pairing and forget it entirely: clears the journal (file + memory)
+  /// and every stored setting for this slot. Local and remote FILES are left in
+  /// place — this only tears down the sync link. Used to remove a backup folder.
+  Future<void> forget() async {
+    stop();
+    await resetSyncState(); // deletes the journal file (needs _folder still set)
+    _folder = null;
+    _remoteParentId = null;
+    _enabled = false;
+    _excluded = {};
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (final k in ['folder', 'remoteParent', 'enabled', 'conflict', 'direction',
+        'periodic', 'interval', 'excluded', 'wifiOnly', 'folderBookmark']) {
+        await prefs.remove(_pk(k));
+      }
+    } catch (_) {/* best effort */}
+    _status = 'Not syncing';
+    _lastSync = null;
+    notifyListeners();
+  }
+
   void _startWatcher() {
     _stopWatcher();
     if (_folder == null || _phone || Platform.isIOS || Platform.isAndroid) return;
@@ -597,6 +644,7 @@ class DriveSyncService extends ChangeNotifier {
   }
 
   Future<void> _saveJournal() async {
+    if (_folder == null) return; // folder was removed mid-run — nothing to write
     try {
       await File(_journalPath).writeAsString(jsonEncode(_journal.map((k, v) => MapEntry(k, v.toJson()))));
     } catch (e) {
@@ -751,6 +799,7 @@ class DriveSyncService extends ChangeNotifier {
       final name = rel.split('/').last;
       if (_ignoredName(name)) continue; // hidden, journal, Office lock files, OS junk
       if (rel.split('/').any(isOsJunkName)) continue; // inside OS junk ($RECYCLE.BIN/…)
+      if (_isReservedTop(rel)) continue; // don't push the backup area up into the mirror either
       if (isExcludedPath(rel, _excluded) && !_excluded.contains(rel)) continue; // inside a folder not synced
       if (_skipForServerName(rel)) continue; // the Drive would refuse the name (or a parent's)
       if (e is Directory) {
@@ -781,6 +830,7 @@ class DriveSyncService extends ChangeNotifier {
         if (!f.isDirectory && f.name == 'Icon' && f.sizeBytes == 0) continue;
         if (f.isPostaForm) continue; // forms open in Posta Form; there is no file to sync
         final rel = prefix.isEmpty ? f.name : '$prefix/${f.name}';
+        if (_isReservedTop(rel)) continue; // the backup area syncs as its own folders, not into the mirror
         out[rel] = f;
         if (f.isDirectory && !isExcludedPath(rel, _excluded)) await walk(f.id, rel); // not inside unsynced folders
       }
@@ -966,8 +1016,21 @@ class DriveSyncService extends ChangeNotifier {
     _log2('kept this device\'s edit as $copyRel');
   }
 
+  bool _disposed = false;
+
+  // A sync, feed callback or network event already in flight can land after the
+  // service is disposed (e.g. the active account switched mid-sync). Swallow the
+  // notification instead of throwing "a ChangeNotifier was used after dispose".
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
+  }
+
   @override
   void dispose() {
+    _disposed = true;
+    _enabled = false;
     _flushFileLog();
     _timer?.cancel();
     _netSub?.cancel();

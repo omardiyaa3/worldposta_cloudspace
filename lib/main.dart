@@ -15,6 +15,7 @@ import 'services/drive/drive_file_links.dart';
 import 'services/drive/drive_account_stores.dart';
 import 'services/drive/drive_cache.dart';
 import 'services/drive/drive_offline_store.dart';
+import 'services/drive/drive_sync_manager.dart';
 import 'services/drive/drive_sync_service.dart';
 import 'services/drive/tls_roots.dart';
 import 'screens/auth/drive_login_screen.dart';
@@ -79,7 +80,7 @@ class _CloudSpaceAppState extends State<CloudSpaceApp> with TrayListener, Window
   final _tokenStore = SecureTokenStore();
   late final _accountMgr = DriveAccountManager(tokens: _tokenStore, meta: PrefsAccountMetaStore());
   DriveCache? _cache;
-  DriveSyncService? _sync;
+  DriveSyncManager? _syncManager;
   String? _lastActiveId;
   bool _initialized = false;
 
@@ -111,15 +112,15 @@ class _CloudSpaceAppState extends State<CloudSpaceApp> with TrayListener, Window
     final activeId = active?.id;
     if (active != null && (_cache == null || activeId != _lastActiveId)) {
       _cache?.dispose();
-      _sync?.dispose();
+      _syncManager?.dispose();
       _cache = DriveCache(_accountMgr.activeApi!, offline: DriveOfflineStore(active.id))..init();
-      _sync = DriveSyncService(_accountMgr.activeApi!, active.id)..init();
+      _syncManager = DriveSyncManager(_accountMgr.activeApi!, active.id)..init();
       _lastActiveId = activeId;
     } else if (active == null) {
       _cache?.dispose();
-      _sync?.dispose();
+      _syncManager?.dispose();
       _cache = null;
-      _sync = null;
+      _syncManager = null;
       _lastActiveId = null;
     }
   }
@@ -219,7 +220,7 @@ class _CloudSpaceAppState extends State<CloudSpaceApp> with TrayListener, Window
     }
     _accountMgr.removeListener(_onAuthChanged);
     _cache?.dispose();
-    _sync?.dispose();
+    _syncManager?.dispose();
     _accountMgr.dispose();
     super.dispose();
   }
@@ -234,7 +235,11 @@ class _CloudSpaceAppState extends State<CloudSpaceApp> with TrayListener, Window
       providers: [
         ChangeNotifierProvider<DriveAccountManager>.value(value: _accountMgr),
         if (_cache != null) ChangeNotifierProvider<DriveCache>.value(value: _cache!),
-        if (_sync != null) ChangeNotifierProvider<DriveSyncService>.value(value: _sync!),
+        if (_syncManager != null) ...[
+          ChangeNotifierProvider<DriveSyncManager>.value(value: _syncManager!),
+          // The primary (whole-Drive) pairing — existing screens read this.
+          ChangeNotifierProvider<DriveSyncService>.value(value: _syncManager!.primary),
+        ],
       ],
       child: MaterialApp(
         scaffoldMessengerKey: _messengerKey,
