@@ -3,6 +3,7 @@ import 'dart:io' show File;
 import 'package:flutter/material.dart';
 import '../config/theme.dart';
 import '../services/drive/form_icon_cache.dart';
+import '../services/drive/photo_icon_cache.dart';
 
 class FileTypeBadge extends StatelessWidget {
   final String extension;
@@ -100,4 +101,32 @@ class FormFileIcon extends StatelessWidget {
   // Posta Form mark bundled with the app.
   Widget _builtIn() => Image.asset('assets/posta_form_icon.png',
       width: size, height: size, fit: BoxFit.contain, filterQuality: FilterQuality.medium);
+}
+
+/// The Posta Studio (Posta Photo) icon: the one Posta Studio serves (so a new
+/// logo needs no app update — [PhotoIconCache] keeps it), else the built-in
+/// mark. Mirrors [FormFileIcon].
+class PhotoAppIcon extends StatelessWidget {
+  final double size;
+  final Color fallbackColor;
+  const PhotoAppIcon({super.key, this.size = 28, this.fallbackColor = AppColors.green800});
+
+  @override
+  Widget build(BuildContext context) {
+    PhotoIconCache.load();
+    return ValueListenableBuilder<File?>(
+      valueListenable: PhotoIconCache.file,
+      builder: (context, f, _) => f == null
+          ? _builtIn()
+          : ClipRRect(
+              borderRadius: BorderRadius.circular(size * 0.19),
+              child: Image.file(f, width: size, height: size, fit: BoxFit.contain,
+                  filterQuality: FilterQuality.medium, errorBuilder: (_, __, ___) => _builtIn()),
+            ),
+    );
+  }
+
+  // Before the server's icon is downloaded (first launch, offline): the app's
+  // built-in picture mark.
+  Widget _builtIn() => Icon(Icons.photo_outlined, color: fallbackColor, size: size);
 }

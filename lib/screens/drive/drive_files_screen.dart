@@ -38,7 +38,10 @@ class DriveFilesScreen extends StatefulWidget {
   final ValueChanged<Future<void> Function()>? onRefreshReady;
   final ValueChanged<VoidCallback>? onNewMenuReady; // hands the shell a "New" trigger
   final DriveTag? tag; // mode == tag: the tag whose files are listed
-  const DriveFilesScreen({super.key, this.mode = DriveViewMode.files, this.onRefreshReady, this.onNewMenuReady, this.tag});
+  // When set (files mode), the screen opens inside this folder instead of the
+  // drive root — used to jump straight to a folder from search results.
+  final DriveFile? initialFolder;
+  const DriveFilesScreen({super.key, this.mode = DriveViewMode.files, this.onRefreshReady, this.onNewMenuReady, this.tag, this.initialFolder});
 
   @override
   State<DriveFilesScreen> createState() => _DriveFilesScreenState();
@@ -105,6 +108,12 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
   @override
   void initState() {
     super.initState();
+    // Jumped into a folder from search: list that folder and load its path.
+    if (widget.initialFolder != null) {
+      _parentId = widget.initialFolder!.id;
+      _currentFolder = widget.initialFolder;
+      _loadCrumbsFor(widget.initialFolder!.id);
+    }
     _load();
     _loadPinned();
     _api.formsEnabled().then((on) { if (mounted && on != _formsOn) setState(() => _formsOn = on); });
@@ -157,7 +166,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
               if (_formsOn)
                 _NewTile(icon: const FormFileIcon(size: 30), tint: FormFileIcon.lime, label: 'Form', onTap: () => go(ctx, _createForm)),
               if (_photoOn)
-                _NewTile(icon: const Icon(Icons.photo_outlined, color: AppColors.green800, size: 28), tint: AppColors.green700, label: 'Photo', onTap: () => go(ctx, () => openDrivePhoto(context, folderId: _parentId))),
+                _NewTile(icon: const PhotoAppIcon(size: 28), tint: AppColors.green700, label: 'Photo', onTap: () => go(ctx, () => openDrivePhoto(context, folderId: _parentId))),
             ]),
             const SizedBox(height: 6),
             Align(
@@ -335,6 +344,15 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
     } catch (_) {}
     await _load();
     if (mounted) setState(() => _busy = false);
+  }
+
+  // Loads the breadcrumb path for a folder we opened directly (from search),
+  // so the crumb bar shows where it sits in the tree.
+  Future<void> _loadCrumbsFor(String id) async {
+    try {
+      final c = await _api.filePath(id);
+      if (mounted) setState(() => _crumbs = c);
+    } catch (_) {/* no crumbs: the list still works */}
   }
 
   Future<void> _openFolder(DriveFile folder) async {

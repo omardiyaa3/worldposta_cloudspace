@@ -8,6 +8,7 @@ import '../../services/drive/drive_account_manager.dart';
 import '../../services/drive/drive_api.dart';
 import '../../services/drive/drive_client.dart';
 import '../../widgets/file_type_badge.dart';
+import 'drive_files_screen.dart';
 import 'drive_open_file.dart';
 
 /// Live search results, rendered inline in the shell's content area (no Scaffold)
@@ -56,9 +57,31 @@ class _DriveSearchResultsState extends State<DriveSearchResults> {
 
   void _open(DriveSearchHit h) {
     final f = DriveFile(id: h.id, isDirectory: h.isDirectory, name: h.name, sizeBytes: h.sizeBytes, mimeType: h.mimeType);
-    if (!f.isDirectory) {
+    if (f.isDirectory) {
+      _openFolder(f);
+    } else {
       openDriveFile(context, f);
     }
+  }
+
+  // A folder search result opens the drive browser rooted at that folder,
+  // pushed over the results (Back returns here). Without this, tapping a
+  // folder hit did nothing.
+  void _openFolder(DriveFile folder) {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => Scaffold(
+        backgroundColor: AppColors.grey98,
+        appBar: AppBar(
+          title: Text(folder.name,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              overflow: TextOverflow.ellipsis),
+          backgroundColor: AppColors.white,
+          foregroundColor: AppColors.heading,
+          elevation: 0,
+        ),
+        body: DriveFilesScreen(initialFolder: folder),
+      ),
+    ));
   }
 
   @override
@@ -141,9 +164,31 @@ class _DriveSearchScreenState extends State<DriveSearchScreen> {
 
   void _open(DriveSearchHit h) {
     final f = DriveFile(id: h.id, isDirectory: h.isDirectory, name: h.name, sizeBytes: h.sizeBytes, mimeType: h.mimeType);
-    if (!f.isDirectory) {
+    if (f.isDirectory) {
+      _openFolder(f);
+    } else {
       openDriveFile(context, f);
     }
+  }
+
+  // A folder search result opens the drive browser rooted at that folder,
+  // pushed over the results (Back returns here). Without this, tapping a
+  // folder hit did nothing.
+  void _openFolder(DriveFile folder) {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => Scaffold(
+        backgroundColor: AppColors.grey98,
+        appBar: AppBar(
+          title: Text(folder.name,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              overflow: TextOverflow.ellipsis),
+          backgroundColor: AppColors.white,
+          foregroundColor: AppColors.heading,
+          elevation: 0,
+        ),
+        body: DriveFilesScreen(initialFolder: folder),
+      ),
+    ));
   }
 
   @override

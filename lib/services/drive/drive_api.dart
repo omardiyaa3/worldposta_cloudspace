@@ -10,6 +10,7 @@
 
 import 'dart:async';
 import 'form_icon_cache.dart';
+import 'photo_icon_cache.dart';
 import 'dart:typed_data';
 import '../../models/drive_file.dart';
 import 'drive_client.dart';
@@ -880,8 +881,16 @@ class DriveApi {
   Future<bool> photoEnabled() async {
     if (_photoEnabled != null) return _photoEnabled!;
     try {
-      final data = await _c.get('/api/v1/photo/enabled');
-      _photoEnabled = (data as Map?)?['enabled'] == true;
+      final data = await _c.get('/api/v1/photo/enabled') as Map?;
+      _photoEnabled = data?['enabled'] == true;
+      // The Posta Studio icon is served by Posta Studio at <drive>/photo/
+      // icon-192.png (cached), so a new logo needs no app update. Build the URL
+      // from this Drive's origin + the path the server reports (default /photo).
+      if (_photoEnabled!) {
+        final path = (data?['path'] as String?)?.trim();
+        final base = (path == null || path.isEmpty) ? '/photo' : path;
+        unawaited(PhotoIconCache.refresh('${_c.baseUrl}$base/icon-192.png'));
+      }
     } catch (_) {
       return false;
     }
