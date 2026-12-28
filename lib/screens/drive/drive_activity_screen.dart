@@ -39,7 +39,10 @@ class DriveActivityScreen extends StatelessWidget {
   }
 
   // Server actions are dotted verbs (file.created, permission.granted…).
-  String _label(DriveActivity a) => a.actionLabel;
+  // Append the file/folder name when the server provides it ("Created report.docx").
+  // Local optimistic entries already bake the name into the action text.
+  String _label(DriveActivity a) =>
+      a.resourceName.isNotEmpty ? '${a.actionLabel} ${a.resourceName}' : a.actionLabel;
 
   @override
   Widget build(BuildContext context) {

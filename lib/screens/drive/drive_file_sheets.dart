@@ -1,6 +1,9 @@
 // drive_file_sheets.dart — reusable per-file panels (version history, comments,
 // activity, expiration) opened from the files-screen menu AND the preview.
 
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -10,6 +13,7 @@ import '../../models/drive_file.dart';
 import '../../services/drive/drive_account_manager.dart';
 import '../../services/drive/drive_api.dart';
 import '../../services/drive/drive_client.dart';
+import '../../services/drive/safe_paths.dart';
 
 DriveApi _api(BuildContext c) => c.read<DriveAccountManager>().activeApi!;
 
@@ -55,37 +59,184 @@ class _VersionsSheetState extends State<_VersionsSheet> {
     _future = _api(context).listVersions(widget.file.id);
   }
 
+  Future<void> _downloadVersion(BuildContext ctx, DriveVersion v, int number) async {
+    try {
+      final bytes = await _api(ctx).downloadVersion(widget.file.id, v.id);
+      // Tag the saved file with its version so it won't clash with the current one.
+      final dot = widget.file.name.lastIndexOf('.');
+      final base = dot > 0 ? widget.file.name.substring(0, dot) : widget.file.name;
+      final ext = dot > 0 ? widget.file.name.substring(dot) : '';
+      final suggested = '$base (v$number)$ext';
+      final isMobile = Platform.isIOS || Platform.isAndroid;
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: 'Save version $number',
+        fileName: safeLocalFileName(suggested),
+        bytes: isMobile ? bytes : null,
+      );
+      if (path == null) return; // cancelled
+      if (!isMobile) await File(path).writeAsBytes(bytes);
+      if (ctx.mounted) _snack(ctx, 'Saved version $number');
+    } catch (e) {
+      if (ctx.mounted) _snack(ctx, 'Download failed: ${friendlyError(e)}', err: true);
+    }
+  }
+
+  Future<void> _restore(BuildContext ctx, DriveVersion v) async {
+    final nav = Navigator.of(ctx);
+    try {
+      await _api(ctx).restoreVersion(widget.file.id, v.id);
+      nav.pop();
+      if (ctx.mounted) _snack(ctx, 'Version restored');
+      widget.onRestored?.call();
+    } catch (e) {
+      if (ctx.mounted) _snack(ctx, 'Restore failed: ${friendlyError(e)}', err: true);
+    }
+  }
+
+  void _compare(BuildContext ctx, DriveVersion from, int fromNumber, DriveVersion current) {
+    showDialog(
+      context: ctx,
+      builder: (_) => _VersionCompareDialog(
+        file: widget.file,
+        from: from,
+        fromLabel: 'Version $fromNumber',
+        to: current,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return _panel(context, Icons.history, 'Version history', FutureBuilder<List<DriveVersion>>(
+    return _panel(context, Icons.history, 'Version history — ${widget.file.name}', FutureBuilder<List<DriveVersion>>(
       future: _future,
-      builder: (ctx, snap) => snap.connectionState == ConnectionState.waiting
-          ? const Center(child: CircularProgressIndicator(color: AppColors.green700))
-          : (snap.data?.isEmpty ?? true)
-              ? const Center(child: Text('No versions', style: TextStyle(color: AppColors.muted)))
-              : ListView(children: snap.data!.map((v) => ListTile(
-                    dense: true,
-                    leading: Icon(v.isCurrent ? Icons.check_circle : Icons.history, size: 20, color: v.isCurrent ? AppColors.green700 : AppColors.muted),
-                    title: Text(v.label ?? (v.createdAt != null ? DateFormat('MMM d, y  h:mm a').format(v.createdAt!.toLocal()) : v.id.substring(0, 8)), style: const TextStyle(fontSize: 13)),
-                    subtitle: Text('${(v.sizeBytes / 1024).toStringAsFixed(1)} KB${v.isCurrent ? ' · current' : ''}', style: const TextStyle(fontSize: 11, color: AppColors.muted)),
-                    trailing: v.isCurrent
-                        ? null
-                        : TextButton(
-                            onPressed: () async {
-                              final nav = Navigator.of(ctx);
-                              try {
-                                await _api(context).restoreVersion(widget.file.id, v.id);
-                                nav.pop();
-                                if (context.mounted) _snack(context, 'Version restored');
-                                widget.onRestored?.call();
-                              } catch (e) {
-                                if (context.mounted) _snack(context, 'Restore failed: ${friendlyError(e)}', err: true);
-                              }
-                            },
-                            child: const Text('Restore'),
-                          ),
-                  )).toList()),
+      builder: (ctx, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator(color: AppColors.green700));
+        }
+        final vs = snap.data ?? const <DriveVersion>[];
+        if (vs.isEmpty) {
+          return const Center(child: Text('No versions', style: TextStyle(color: AppColors.muted)));
+        }
+        // The list is newest-first, so the first item is the highest number and
+        // the oldest is Version 1.
+        final total = vs.length;
+        final current = vs.firstWhere((v) => v.isCurrent, orElse: () => vs.first);
+        return ListView(children: [
+          for (int i = 0; i < vs.length; i++)
+            Builder(builder: (_) {
+              final v = vs[i];
+              final number = total - i;
+              final date = v.createdAt != null
+                  ? DateFormat('MMM d, y  h:mm a').format(v.createdAt!.toLocal())
+                  : '—';
+              return ListTile(
+                dense: true,
+                leading: Icon(v.isCurrent ? Icons.check_circle : Icons.history, size: 20, color: v.isCurrent ? AppColors.green700 : AppColors.muted),
+                title: Text('Version $number${v.isCurrent ? ' · current' : ''}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+                subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(date, style: const TextStyle(fontSize: 11, color: AppColors.muted)),
+                  Text('${(v.sizeBytes / 1024).toStringAsFixed(1)} KB${(v.label != null && v.label!.isNotEmpty) ? ' · ${v.label}' : ''}', style: const TextStyle(fontSize: 11, color: AppColors.muted)),
+                ]),
+                trailing: PopupMenuButton<String>(
+                  icon: const Icon(Icons.more_horiz, size: 20, color: AppColors.muted),
+                  onSelected: (choice) {
+                    switch (choice) {
+                      case 'download': _downloadVersion(ctx, v, number); break;
+                      case 'compare': _compare(ctx, v, number, current); break;
+                      case 'restore': _restore(ctx, v); break;
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'download', child: Text('Download')),
+                    if (!v.isCurrent) const PopupMenuItem(value: 'compare', child: Text('Compare to current')),
+                    if (!v.isCurrent) const PopupMenuItem(value: 'restore', child: Text('Restore')),
+                  ],
+                ),
+              );
+            }),
+        ]);
+      },
     ));
+  }
+}
+
+/// Read-only side-by-view of the unified text diff between a past version and
+/// the current one. Text files only; binary content shows a clear message.
+class _VersionCompareDialog extends StatefulWidget {
+  final DriveFile file;
+  final DriveVersion from;
+  final String fromLabel;
+  final DriveVersion to;
+  const _VersionCompareDialog({required this.file, required this.from, required this.fromLabel, required this.to});
+  @override
+  State<_VersionCompareDialog> createState() => _VersionCompareDialogState();
+}
+
+class _VersionCompareDialogState extends State<_VersionCompareDialog> {
+  late Future<({String mime, List<({String op, String line})> hunks})> _future;
+  @override
+  void initState() {
+    super.initState();
+    _future = _api(context).diffVersions(widget.file.id, widget.from.id, widget.to.id);
+  }
+
+  Color? _bg(String op) => op == '+'
+      ? AppColors.green700.withValues(alpha: 0.12)
+      : op == '-'
+          ? Colors.red.withValues(alpha: 0.10)
+          : null;
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720, maxHeight: 560),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              const Icon(Icons.difference_outlined, size: 20, color: AppColors.green800),
+              const SizedBox(width: 8),
+              Expanded(child: Text('${widget.fromLabel} → current', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.heading), overflow: TextOverflow.ellipsis)),
+              IconButton(icon: const Icon(Icons.close, size: 20), onPressed: () => Navigator.of(context).pop()),
+            ]),
+            const SizedBox(height: 8),
+            const Divider(),
+            Expanded(
+              child: FutureBuilder<({String mime, List<({String op, String line})> hunks})>(
+                future: _future,
+                builder: (ctx, snap) {
+                  if (snap.connectionState == ConnectionState.waiting) {
+                    return const Center(child: CircularProgressIndicator(color: AppColors.green700));
+                  }
+                  if (snap.hasError) {
+                    return Center(child: Text(friendlyError(snap.error!), style: const TextStyle(color: AppColors.muted)));
+                  }
+                  final hunks = snap.data?.hunks ?? const [];
+                  if (hunks.isEmpty) {
+                    // The server returns no hunks for binary content or when the
+                    // two versions are identical.
+                    return const Center(child: Text("These versions can't be compared as text, or they're identical.", textAlign: TextAlign.center, style: TextStyle(color: AppColors.muted)));
+                  }
+                  return ListView.builder(
+                    itemCount: hunks.length,
+                    itemBuilder: (_, i) {
+                      final h = hunks[i];
+                      return Container(
+                        color: _bg(h.op),
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                        child: Text('${h.op} ${h.line}', style: TextStyle(fontFamily: 'monospace', fontSize: 12, color: h.op == ' ' ? AppColors.heading : (h.op == '+' ? AppColors.green800 : Colors.red.shade700))),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
   }
 }
 
@@ -300,7 +451,7 @@ Widget _panel(BuildContext context, IconData icon, String title, Widget body) {
       height: h,
       padding: const EdgeInsets.all(20),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [Icon(icon, color: AppColors.green800, size: 20), const SizedBox(width: 8), Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.heading))]),
+        Row(children: [Icon(icon, color: AppColors.green800, size: 20), const SizedBox(width: 8), Expanded(child: Text(title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.heading)))]),
         const SizedBox(height: 12),
         const Divider(),
         Expanded(child: body),

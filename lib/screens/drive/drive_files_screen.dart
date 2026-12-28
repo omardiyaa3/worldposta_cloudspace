@@ -5,6 +5,7 @@
 // Operations go through the active account's DriveApi so requests always carry
 // the right token (isolation).
 
+import 'dart:async';
 import 'dart:io';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
@@ -118,10 +119,72 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
     _loadPinned();
     _api.formsEnabled().then((on) { if (mounted && on != _formsOn) setState(() => _formsOn = on); });
     _api.photoEnabled().then((on) { if (mounted && on != _photoOn) setState(() => _photoOn = on); });
+    // Keep the open list in step with changes made elsewhere (the sync client,
+    // the web, another device, the background poll) so items appear or vanish
+    // without having to leave the page and come back. The listener mirrors the
+    // cache (no network); the timer keeps the current folder's cache fresh —
+    // the root list and the recent/shared/starred/trash lists are already
+    // refreshed by the cache's own 30s poll.
+    _cacheRef = _cache;
+    _cacheRef!.addListener(_onCacheChanged);
+    _folderPoll = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (!mounted || _uploading || _selectMode || _selected.isNotEmpty) return;
+      if (_parentId != null) _cache.refreshFolder(_parentId); // subfolders
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       widget.onRefreshReady?.call(_refresh);
       widget.onNewMenuReady?.call(_showNewMenu);
     });
+  }
+
+  Timer? _folderPoll;
+  DriveCache? _cacheRef;
+
+  @override
+  void dispose() {
+    _folderPoll?.cancel();
+    _cacheRef?.removeListener(_onCacheChanged);
+    super.dispose();
+  }
+
+  // Mirror the cache the background poll/refresh keeps fresh into the open list,
+  // without a network call. Skipped while the user is mid-interaction (an
+  // upload, a selection) or a load is already running, so it never clobbers
+  // those. pinned/shortcuts/tag are listed live and refreshed on reopen.
+  void _onCacheChanged() {
+    if (!mounted || _loading || _uploading || _selectMode || _selected.isNotEmpty) return;
+    List<DriveFile>? next;
+    if (!_isFiles && _parentId != null) {
+      next = _cache.cachedFolder(_parentId);
+    } else {
+      switch (widget.mode) {
+        case DriveViewMode.files:
+          next = _cache.cachedFolder(_parentId);
+        case DriveViewMode.recent:
+          next = _cache.recentFiles;
+        case DriveViewMode.starred:
+          next = _cache.starredFiles;
+        case DriveViewMode.shared:
+          next = _showSharedByMe ? _cache.sharedByMe : _cache.sharedWithMe;
+        case DriveViewMode.trash:
+          next = _cache.trashFiles;
+        case DriveViewMode.pinned:
+        case DriveViewMode.shortcuts:
+        case DriveViewMode.tag:
+          return;
+      }
+    }
+    if (next == null) return;
+    final sorted = _sorted(next);
+    if (!_sameList(sorted, _files)) setState(() => _files = sorted);
+  }
+
+  bool _sameList(List<DriveFile> a, List<DriveFile> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].id != b[i].id || a[i].updatedAt != b[i].updatedAt) return false;
+    }
+    return true;
   }
 
   /// Whether this Drive offers Posta Form (the "Form" tile in New).
@@ -577,6 +640,9 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
     final sel = _selectedFiles;
     if (sel.isEmpty) return;
     for (final f in sel) { try { await _api.restoreTrash(f.id); } catch (_) {} }
+    // Restored items return to their original folders; drop the folder cache so
+    // they show on the next My Drive open, not only after the ~30s poll.
+    _cache.clearAllFolders();
     setState(() { _files.removeWhere((f) => _selected.contains(f.id)); _selected.clear(); });
     _snack('${sel.length} restored');
   }
@@ -650,6 +716,9 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
   Future<void> _restore(DriveFile f) async {
     try {
       await _api.restoreTrash(f.id);
+      // Drop the folder cache so the file shows on the next My Drive open,
+      // not only after the ~30s change-feed poll.
+      _cache.clearAllFolders();
       setState(() => _files.removeWhere((x) => x.id == f.id));
       _snack('"${f.name}" restored');
     } catch (e) {

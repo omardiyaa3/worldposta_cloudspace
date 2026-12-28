@@ -59,7 +59,13 @@ class _DriveShareSheetState extends State<DriveShareSheet> {
   final _searchCtrl = TextEditingController();
   DriveRole _role = DriveRole.viewer;
 
-  List<DriveUser> _allUsers = []; // tenant directory (empty-query search returns all)
+  // Current people-search results. The server searches by name/email and needs
+  // at least _minSearch characters; it never returns the whole directory (no
+  // enumeration), so we query as the user types instead of loading everyone.
+  List<DriveUser> _allUsers = [];
+  static const _minSearch = 3;
+  Timer? _searchDebounce;
+  bool _searching = false;
   List<DrivePermission> _perms = [];
   List<DriveShare> _links = [];
   bool _loading = true;
@@ -81,11 +87,38 @@ class _DriveShareSheetState extends State<DriveShareSheet> {
   void initState() {
     super.initState();
     _load();
-    _searchCtrl.addListener(() => setState(() {}));
+    _searchCtrl.addListener(_onSearchChanged);
+  }
+
+  void _onSearchChanged() {
+    setState(() {}); // refresh the "type an email" affordance as text changes
+    _searchDebounce?.cancel();
+    final q = _searchCtrl.text.trim();
+    if (q.length < _minSearch) {
+      if (_allUsers.isNotEmpty || _searching) setState(() { _allUsers = []; _searching = false; });
+      return;
+    }
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () => _runSearch(q));
+  }
+
+  /// Server-side people search (the directory can't be listed; min _minSearch
+  /// characters). Brings in colleagues who have signed in to Drive, and — when
+  /// the SSO/AD directory is wired — those who have not yet.
+  Future<void> _runSearch(String q) async {
+    if (!mounted) return;
+    setState(() => _searching = true);
+    try {
+      final users = await _api.searchUsers(q, limit: 25);
+      if (!mounted || _searchCtrl.text.trim() != q) return; // ignore stale response
+      setState(() { _allUsers = users; _searching = false; });
+    } catch (_) {
+      if (mounted) setState(() { _allUsers = []; _searching = false; });
+    }
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchCtrl.dispose();
     _passwordCtrl.dispose();
     _cardScroll.dispose();
@@ -98,13 +131,11 @@ class _DriveShareSheetState extends State<DriveShareSheet> {
       final r = await Future.wait([
         _api.listPermissions(widget.file.id),
         _api.listShares(resourceId: widget.file.id),
-        _api.searchUsers('', limit: 200), // all tenant users
       ]);
       if (mounted) {
         setState(() {
           _perms = accessListWithoutRepeats(r[0] as List<DrivePermission>);
           _links = (r[1] as List<DriveShare>).where((s) => s.resourceId == widget.file.id).toList();
-          _allUsers = r[2] as List<DriveUser>;
           _loading = false;
         });
       }
@@ -113,16 +144,13 @@ class _DriveShareSheetState extends State<DriveShareSheet> {
     }
   }
 
-  /// Directory to show: everyone in the tenant except me and anyone already
-  /// granted, filtered by the search text.
+  /// People to offer from the current search results: everyone found except me
+  /// and anyone who already has access.
   List<DriveUser> get _pickable {
-    final q = _searchCtrl.text.trim().toLowerCase();
     final granted = _perms.map((p) => p.subjectId).toSet();
-    return _allUsers.where((u) {
-      if (u.id == _currentUserId || granted.contains(u.id)) return false;
-      if (q.isEmpty) return true;
-      return u.displayName.toLowerCase().contains(q) || u.email.toLowerCase().contains(q);
-    }).toList();
+    // Results are already filtered server-side by the typed query; here we only
+    // drop myself and anyone who already has access.
+    return _allUsers.where((u) => u.id != _currentUserId && !granted.contains(u.id)).toList();
   }
 
   static final _emailRe = RegExp(r'^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$');
@@ -323,12 +351,16 @@ class _DriveShareSheetState extends State<DriveShareSheet> {
             Container(
               constraints: const BoxConstraints(maxHeight: 180),
               decoration: BoxDecoration(color: AppColors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppColors.grey91)),
-              child: _pickable.isEmpty && _typedEmail == null
+              child: _searching
+                  ? const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.green700))))
+                  : _pickable.isEmpty && _typedEmail == null
                   ? Padding(
                       padding: const EdgeInsets.all(16),
                       child: Text(
-                          _searchCtrl.text.trim().isEmpty
-                              ? 'No people to add'
+                          _searchCtrl.text.trim().length < _minSearch
+                              ? 'Type at least 3 letters to find people in your organization, or a full email to share with anyone.'
                               : 'No one in your organization matches. Type a full email to share outside it.',
                           style: const TextStyle(fontSize: 12, color: AppColors.muted)))
                   : Scrollbar(controller: _peopleScroll, thumbVisibility: true, child: ListView(controller: _peopleScroll, shrinkWrap: true, children: [

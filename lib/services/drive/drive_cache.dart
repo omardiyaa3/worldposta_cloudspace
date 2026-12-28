@@ -250,6 +250,17 @@ class DriveCache extends ChangeNotifier {
 
   void clearFolderCache(String? parentId) => _folderCache.remove(_key(parentId));
 
+  /// The cached children of a folder, or null if it hasn't been loaded. Read
+  /// only — does not fetch or schedule a refresh (unlike [getFolder]). Lets an
+  /// open screen mirror the list the background poll/refresh keeps fresh.
+  List<DriveFile>? cachedFolder(String? parentId) => _folderCache[_key(parentId)];
+
+  /// Drops every cached folder listing so the next time any folder is opened it
+  /// is fetched fresh. Used after an operation whose destination folder isn't
+  /// known precisely (e.g. restoring from trash), so the change shows on the
+  /// next open instead of only after the ~30s change-feed poll.
+  void clearAllFolders() => _folderCache.clear();
+
   Future<void> refreshQuota() async {
     try {
       quota = await api.quota();

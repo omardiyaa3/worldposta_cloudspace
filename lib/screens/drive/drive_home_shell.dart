@@ -71,7 +71,23 @@ class _DriveHomeShellState extends State<DriveHomeShell> {
       final f = await api.fileDetail(fileId);
       if (!mounted) return;
       if (f.isDirectory) {
-        setState(() => _route = 'files');
+        // Open the folder itself — works whether it is in My Drive or Shared
+        // with me. Previously this only switched to the My Drive root, so a
+        // shared folder from a notification never actually opened.
+        await Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => Scaffold(
+            backgroundColor: AppColors.grey98,
+            appBar: AppBar(
+              title: Text(f.name,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                  overflow: TextOverflow.ellipsis),
+              backgroundColor: AppColors.white,
+              foregroundColor: AppColors.heading,
+              elevation: 0,
+            ),
+            body: DriveFilesScreen(initialFolder: f),
+          ),
+        ));
       } else {
         await openDriveFile(context, f);
       }

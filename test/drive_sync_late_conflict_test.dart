@@ -82,7 +82,7 @@ Future<({List<http.Request> puts, Directory dir, int downloads})> _run(ConflictP
 }
 
 void main() {
-  test('Keep this device\'s version: refused upload is retried over the newer save', () async {
+  test('Keep this device\'s version: refused upload is retried over the newer save, and the Drive version is kept as a conflict copy', () async {
     final r = await _run(ConflictPolicy.localWins);
     expect(r.puts, hasLength(2));
     expect(DateTime.parse(r.puts[0].headers['X-Drive-Base-Updated-At']!).millisecondsSinceEpoch,
@@ -90,8 +90,13 @@ void main() {
     expect(DateTime.parse(r.puts[1].headers['X-Drive-Base-Updated-At']!).millisecondsSinceEpoch,
         DateTime.parse(t1).millisecondsSinceEpoch); // then, knowingly, over the other save
     expect(r.puts[1].body, 'mine!!');
-    expect(r.downloads, 0);
     expect(await File('${r.dir.path}/a.txt').readAsString(), 'mine!!');
+    // TC-005 fix: the Drive's version must not be lost silently — it is fetched
+    // and kept as a conflict copy before this device's edit overwrites it.
+    expect(r.downloads, 1);
+    final copies = r.dir.listSync().whereType<File>().where((f) => f.path.contains('(conflict copy ')).toList();
+    expect(copies, hasLength(1));
+    expect(await copies.single.readAsString(), 'theirs');
   });
 
   test('Keep the Drive\'s version: the other save comes down, this edit is kept as a conflict copy', () async {

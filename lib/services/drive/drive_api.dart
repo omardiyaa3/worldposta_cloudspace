@@ -250,6 +250,7 @@ class DriveActivity {
   final String action;
   final String? resourceId;
   final String? resourceType;
+  final String resourceName; // file/folder name from the event (may be empty)
   final String outcome;
   final DateTime? occurredAt;
   // Who did it (per-file activity only; empty when unknown).
@@ -265,6 +266,7 @@ class DriveActivity {
     required this.action,
     this.resourceId,
     this.resourceType,
+    this.resourceName = '',
     required this.outcome,
     this.occurredAt,
     this.actorUserId,
@@ -281,6 +283,7 @@ class DriveActivity {
         action: (j['action'] as String?) ?? (j['type'] as String?) ?? '',
         resourceId: j['resource_id'] as String?,
         resourceType: j['resource_type'] as String?,
+        resourceName: ((j['resource_name'] as String?) ?? '').trim(),
         outcome: (j['outcome'] as String?) ?? '',
         occurredAt: j['occurred_at'] is String ? DateTime.tryParse(j['occurred_at'] as String) : null,
         actorUserId: j['actor_user_id'] as String?,
@@ -845,6 +848,23 @@ class DriveApi {
   /// Download a specific version's content.
   Future<Uint8List> downloadVersion(String fileId, String versionId) =>
       _c.getBytes('/api/v1/files/$fileId/versions/$versionId/content');
+
+  /// Unified text diff between two versions (`from` → `to`). Each hunk op is
+  /// " " (unchanged), "+" (added), or "-" (removed). Text files only — the
+  /// server returns no hunks for binary content.
+  Future<({String mime, List<({String op, String line})> hunks})> diffVersions(
+      String fileId, String fromId, String toId) async {
+    final data = await _c.get('/api/v1/files/$fileId/diff',
+        query: {'from': fromId, 'to': toId});
+    final m = (data as Map?) ?? const {};
+    final hunks = (((m['hunks'] as List?) ?? const []))
+        .map((h) => (
+              op: ((h as Map)['op'] as String?) ?? ' ',
+              line: (h['line'] as String?) ?? '',
+            ))
+        .toList();
+    return (mime: (m['mime'] as String?) ?? '', hunks: hunks);
+  }
 
   // ── office (Collabora / WOPI) ─────────────────────────────────────────────
 

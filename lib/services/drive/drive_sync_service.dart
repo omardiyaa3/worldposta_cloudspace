@@ -27,6 +27,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/drive_file.dart';
 import 'drive_api.dart';
+import 'win_hidden.dart';
 import 'drive_change_feed.dart';
 import 'drive_client.dart';
 import 'drive_sync_reconcile.dart';
@@ -646,7 +647,11 @@ class DriveSyncService extends ChangeNotifier {
   Future<void> _saveJournal() async {
     if (_folder == null) return; // folder was removed mid-run — nothing to write
     try {
+      // Clear Hidden first: Windows refuses a truncate-write on a Hidden file.
+      setWindowsHidden(_journalPath, false);
       await File(_journalPath).writeAsString(jsonEncode(_journal.map((k, v) => MapEntry(k, v.toJson()))));
+      // Keep the journal out of the user's sync folder (no-op off Windows).
+      setWindowsHidden(_journalPath, true);
     } catch (e) {
       _log2('journal save failed: $e');
     }
@@ -901,6 +906,10 @@ class DriveSyncService extends ChangeNotifier {
             // the same file. This is the Drive's own editor path. Using tus here
             // would create a duplicate file (same name, new id) instead of
             // updating — the bug behind "a new corrupted file appears".
+            // Changed in both places and this device's version won: keep the
+            // Drive's version beside it first (symmetric with the download case),
+            // so nothing is silently lost.
+            if (a.conflict) await _keepRemoteConflictCopy(a.relPath, existingId);
             final bytes = await File(path).readAsBytes();
             // Only replace the version this sync knows: if someone saved after
             // it (Office Online, another device), the server refuses (412)
@@ -931,7 +940,8 @@ class DriveSyncService extends ChangeNotifier {
                 break;
               }
               _log2('conflict ${a.relPath}: changed on the Drive since the last sync — keeping this device\'s version '
-                  '(the Drive\'s stays in version history)');
+                  '(the Drive\'s is saved as a conflict copy and stays in version history)');
+              await _keepRemoteConflictCopy(a.relPath, existingId);
               await api.replaceContent(existingId, bytes, contentType: mime, ifUnchangedSince: fresh.updatedAt);
             }
             fileId = existingId;
@@ -1014,6 +1024,28 @@ class DriveSyncService extends ChangeNotifier {
     final copyRel = parts.join('/');
     await src.copy(await _localPath(copyRel));
     _log2('kept this device\'s edit as $copyRel');
+  }
+
+  /// The mirror of [_keepConflictCopy] for when THIS DEVICE wins a conflict:
+  /// downloads the Drive's current version of [rel] (file [fileId]) to a
+  /// "name (conflict copy DATE TIME).ext" beside it before the local edit
+  /// overwrites it, so the Drive's text is never silently lost (it also stays
+  /// in the server version history). Best effort — a failure here must not stop
+  /// the upload.
+  Future<void> _keepRemoteConflictCopy(String rel, String fileId) async {
+    try {
+      final bytes = await api.download(fileId);
+      final parts = rel.split('/');
+      parts[parts.length - 1] = conflictCopyName(parts.last, DateTime.now());
+      final copyRel = parts.join('/');
+      final dst = File(await _localPath(copyRel));
+      await dst.parent.create(recursive: true);
+      await ensureInsideRoot(_folder!, dst.path);
+      await dst.writeAsBytes(bytes);
+      _log2('kept the Drive\'s version as $copyRel');
+    } catch (e) {
+      _log2('could not keep the Drive\'s version as a conflict copy for $rel: $e');
+    }
   }
 
   bool _disposed = false;

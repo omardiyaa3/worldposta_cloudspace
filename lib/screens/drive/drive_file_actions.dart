@@ -182,6 +182,18 @@ class _TagsSheetState extends State<_TagsSheet> {
                           ],
                         ),
             ),
+            const SizedBox(height: 8),
+            Row(children: [
+              const Expanded(
+                child: Text('Changes are saved automatically.',
+                    style: TextStyle(fontSize: 12, color: AppColors.muted)),
+              ),
+              TextButton(
+                onPressed: _busy ? null : () => Navigator.of(context).pop(),
+                child: const Text('Done',
+                    style: TextStyle(color: AppColors.green700, fontWeight: FontWeight.w600)),
+              ),
+            ]),
           ]),
         ),
       ),
