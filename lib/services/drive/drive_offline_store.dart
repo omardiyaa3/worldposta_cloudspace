@@ -206,6 +206,24 @@ class DriveOfflineStore {
     }
   }
 
+  /// Drops the device copy of [id] (if any), so the next open re-downloads it.
+  /// Used after a restore/replace, where the file id is unchanged but its
+  /// content is not — a stale [DriveFile] would otherwise still match the kept
+  /// copy's stamp and serve the old bytes.
+  Future<void> remove(String id) async {
+    try {
+      final idx = await _loadIndex();
+      if (idx.remove(id) == null) return;
+      final d = await _dir();
+      try {
+        await File('${d.path}/files/${_safe(id)}').delete();
+      } catch (_) {}
+      await _saveIndex();
+    } catch (e) {
+      debugPrint('DriveOfflineStore.remove($id): $e');
+    }
+  }
+
   Future<void> _evict() async {
     final idx = _index!;
     var total = idx.values.fold<int>(0, (s, k) => s + k.size);

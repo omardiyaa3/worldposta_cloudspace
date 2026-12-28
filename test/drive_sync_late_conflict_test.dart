@@ -82,7 +82,7 @@ Future<({List<http.Request> puts, Directory dir, int downloads})> _run(ConflictP
 }
 
 void main() {
-  test('Keep this device\'s version: refused upload is retried over the newer save, and the Drive version is kept as a conflict copy', () async {
+  test('Keep this device\'s version: refused upload is retried over the newer save; the Drive\'s previous content stays in version history, no conflict-copy file', () async {
     final r = await _run(ConflictPolicy.localWins);
     expect(r.puts, hasLength(2));
     expect(DateTime.parse(r.puts[0].headers['X-Drive-Base-Updated-At']!).millisecondsSinceEpoch,
@@ -91,21 +91,21 @@ void main() {
         DateTime.parse(t1).millisecondsSinceEpoch); // then, knowingly, over the other save
     expect(r.puts[1].body, 'mine!!');
     expect(await File('${r.dir.path}/a.txt').readAsString(), 'mine!!');
-    // TC-005 fix: the Drive's version must not be lost silently — it is fetched
-    // and kept as a conflict copy before this device's edit overwrites it.
-    expect(r.downloads, 1);
+    // The upload is a new version, so the Drive's previous content is kept in
+    // the server version history automatically — nothing is downloaded and no
+    // "(conflict copy)" file is left behind.
+    expect(r.downloads, 0);
     final copies = r.dir.listSync().whereType<File>().where((f) => f.path.contains('(conflict copy ')).toList();
-    expect(copies, hasLength(1));
-    expect(await copies.single.readAsString(), 'theirs');
+    expect(copies, isEmpty);
   });
 
-  test('Keep the Drive\'s version: the other save comes down, this edit is kept as a conflict copy', () async {
+  test('Keep the Drive\'s version: the other save comes down and replaces this edit, no conflict-copy file', () async {
     final r = await _run(ConflictPolicy.serverWins);
     expect(r.puts, hasLength(1)); // only the refused try
-    expect(r.downloads, 1);
+    expect(r.downloads, 1); // the Drive's version overwrites the local file
     expect(await File('${r.dir.path}/a.txt').readAsString(), 'theirs');
+    // The device's edit is discarded by design ("Drive wins"): no extra file.
     final copies = r.dir.listSync().whereType<File>().where((f) => f.path.contains('(conflict copy ')).toList();
-    expect(copies, hasLength(1));
-    expect(await copies.single.readAsString(), 'mine!!');
+    expect(copies, isEmpty);
   });
 }

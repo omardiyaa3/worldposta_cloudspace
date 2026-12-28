@@ -887,12 +887,16 @@ class DriveSyncService extends ChangeNotifier {
           final st = await File(await _localPath(a.relPath)).stat();
           _journal[a.relPath] = SyncJournalEntry(fileId: a.remote!.id, isDir: a.remote!.isDirectory, remoteUpdatedMs: a.remote!.updatedAt?.millisecondsSinceEpoch ?? 0, size: a.remote!.sizeBytes, localMtimeMs: st.modified.millisecondsSinceEpoch);
         case SyncOp.download:
-          // Changed in both places and the Drive's version won: keep this
-          // device's edit beside it, so nothing is lost.
-          if (a.conflict) await _keepConflictCopy(a.relPath);
+          // Changed in both places and the Drive's version won ("Keep the
+          // Drive's version"): the local file is replaced by the Drive's.
+          // The device's edit is discarded — there is no local version history
+          // to keep it in, and a "(conflict copy)" file next to it was more
+          // confusing than useful (it synced back up as a stray file).
           await _download(a.relPath, a.remote!);
           _downloaded++;
-          _log2('download ${a.relPath}');
+          _log2(a.conflict
+              ? 'download ${a.relPath} (the Drive\'s version won; this device\'s edit was replaced)'
+              : 'download ${a.relPath}');
         case SyncOp.upload:
           final path = await _localPath(a.relPath);
           final name = a.relPath.split('/').last;
@@ -906,10 +910,10 @@ class DriveSyncService extends ChangeNotifier {
             // the same file. This is the Drive's own editor path. Using tus here
             // would create a duplicate file (same name, new id) instead of
             // updating — the bug behind "a new corrupted file appears".
-            // Changed in both places and this device's version won: keep the
-            // Drive's version beside it first (symmetric with the download case),
-            // so nothing is silently lost.
-            if (a.conflict) await _keepRemoteConflictCopy(a.relPath, existingId);
+            // Changed in both places and this device's version won ("Keep this
+            // device's version"): replaceContent makes a NEW version, so the
+            // Drive's previous content is kept in the server's version history
+            // automatically — no "(conflict copy)" file is needed.
             final bytes = await File(path).readAsBytes();
             // Only replace the version this sync knows: if someone saved after
             // it (Office Online, another device), the server refuses (412)
@@ -932,16 +936,14 @@ class DriveSyncService extends ChangeNotifier {
                 localMtimeMs: local.modified.millisecondsSinceEpoch,
               );
               if (keep == SyncOp.download) {
-                _log2('conflict ${a.relPath}: changed on the Drive since the last sync — keeping the Drive\'s version, '
-                    'this device\'s edit saved as a conflict copy');
-                await _keepConflictCopy(a.relPath);
+                _log2('conflict ${a.relPath}: changed on the Drive since the last sync — keeping the Drive\'s version '
+                    '(this device\'s edit is replaced)');
                 await _download(a.relPath, fresh);
                 _downloaded++;
                 break;
               }
               _log2('conflict ${a.relPath}: changed on the Drive since the last sync — keeping this device\'s version '
-                  '(the Drive\'s is saved as a conflict copy and stays in version history)');
-              await _keepRemoteConflictCopy(a.relPath, existingId);
+                  '(the Drive\'s previous content stays in the server version history)');
               await api.replaceContent(existingId, bytes, contentType: mime, ifUnchangedSince: fresh.updatedAt);
             }
             fileId = existingId;
@@ -1014,39 +1016,10 @@ class DriveSyncService extends ChangeNotifier {
     _journal[rel] = SyncJournalEntry(fileId: remote.id, isDir: false, remoteUpdatedMs: remote.updatedAt?.millisecondsSinceEpoch ?? 0, size: remote.sizeBytes, localMtimeMs: st.modified.millisecondsSinceEpoch);
   }
 
-  /// Copies the local file at [rel] to "name (conflict copy DATE TIME).ext"
-  /// next to it (two-way sync then uploads the copy like any new file).
-  Future<void> _keepConflictCopy(String rel) async {
-    final src = File(await _localPath(rel));
-    if (!await src.exists()) return;
-    final parts = rel.split('/');
-    parts[parts.length - 1] = conflictCopyName(parts.last, DateTime.now());
-    final copyRel = parts.join('/');
-    await src.copy(await _localPath(copyRel));
-    _log2('kept this device\'s edit as $copyRel');
-  }
-
-  /// The mirror of [_keepConflictCopy] for when THIS DEVICE wins a conflict:
-  /// downloads the Drive's current version of [rel] (file [fileId]) to a
-  /// "name (conflict copy DATE TIME).ext" beside it before the local edit
-  /// overwrites it, so the Drive's text is never silently lost (it also stays
-  /// in the server version history). Best effort — a failure here must not stop
-  /// the upload.
-  Future<void> _keepRemoteConflictCopy(String rel, String fileId) async {
-    try {
-      final bytes = await api.download(fileId);
-      final parts = rel.split('/');
-      parts[parts.length - 1] = conflictCopyName(parts.last, DateTime.now());
-      final copyRel = parts.join('/');
-      final dst = File(await _localPath(copyRel));
-      await dst.parent.create(recursive: true);
-      await ensureInsideRoot(_folder!, dst.path);
-      await dst.writeAsBytes(bytes);
-      _log2('kept the Drive\'s version as $copyRel');
-    } catch (e) {
-      _log2('could not keep the Drive\'s version as a conflict copy for $rel: $e');
-    }
-  }
+  // Conflicts no longer leave a "(conflict copy)" file: "Keep the Drive's
+  // version" replaces the local file (the device edit is discarded) and "Keep
+  // this device's version" uploads a new version (the Drive's previous content
+  // stays in the server version history). See the SyncOp.download/upload cases.
 
   bool _disposed = false;
 

@@ -12,6 +12,7 @@ import '../../config/theme.dart';
 import '../../models/drive_file.dart';
 import '../../services/drive/drive_account_manager.dart';
 import '../../services/drive/drive_api.dart';
+import '../../services/drive/drive_cache.dart';
 import '../../services/drive/drive_client.dart';
 import '../../services/drive/safe_paths.dart';
 
@@ -83,8 +84,15 @@ class _VersionsSheetState extends State<_VersionsSheet> {
 
   Future<void> _restore(BuildContext ctx, DriveVersion v) async {
     final nav = Navigator.of(ctx);
+    final cache = ctx.read<DriveCache?>();
     try {
       await _api(ctx).restoreVersion(widget.file.id, v.id);
+      // The file keeps its id but its current content changes. Drop any device
+      // copy so the next open fetches the restored version instead of the old
+      // bytes — a stale DriveFile would otherwise still match the kept copy's
+      // stamp (updated_at|size) and show "the file stays as is".
+      await cache?.offline?.remove(widget.file.id);
+      await cache?.refreshKeptIds();
       nav.pop();
       if (ctx.mounted) _snack(ctx, 'Version restored');
       widget.onRestored?.call();

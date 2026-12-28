@@ -167,14 +167,15 @@ void main() {
           case ConflictPolicy.serverWins:
             expect(local, 'web version');
             expect(drive.content, 'web version');
-            expect(copies, hasLength(1), reason: 'the Mac edit is kept as a conflict copy');
-            expect(copies.single.readAsStringSync(), 'mac version!!');
+            expect(copies, isEmpty, reason: 'Drive wins cleanly: the Mac edit is replaced, no conflict-copy file');
           case ConflictPolicy.localWins:
             expect(local, 'mac version!!');
             expect(drive.content, 'mac version!!');
+            expect(copies, isEmpty, reason: 'the Drive\'s content stays in version history, no conflict-copy file');
           case ConflictPolicy.newestWins:
             expect(local, 'mac version!!', reason: 'the Mac edit is newer');
             expect(drive.content, 'mac version!!');
+            expect(copies, isEmpty);
         }
         sync.stop();
         await folder.delete(recursive: true);
