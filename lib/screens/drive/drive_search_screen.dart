@@ -8,8 +8,99 @@ import '../../services/drive/drive_account_manager.dart';
 import '../../services/drive/drive_api.dart';
 import '../../services/drive/drive_client.dart';
 import '../../widgets/file_type_badge.dart';
+import 'drive_file_actions.dart';
+import 'drive_file_sheets.dart';
 import 'drive_files_screen.dart';
 import 'drive_open_file.dart';
+import 'drive_share_sheet.dart';
+
+DriveFile _hitToFile(DriveSearchHit h) => DriveFile(
+      id: h.id, isDirectory: h.isDirectory, name: h.name,
+      sizeBytes: h.sizeBytes, mimeType: h.mimeType);
+
+/// The same per-file actions as the file list, for a search result. Opened by
+/// right-click (desktop) or long-press (mobile) — without this, a found file
+/// had no menu at all. [onChanged] re-runs the search after rename/move/delete.
+Future<void> showSearchHitActions(BuildContext context, DriveSearchHit h, {VoidCallback? onChanged}) async {
+  final f = _hitToFile(h);
+  final api = context.read<DriveAccountManager>().activeApi!;
+  final isFolder = h.isDirectory;
+  Widget item(IconData ic, String label, VoidCallback onTap, {bool danger = false}) => ListTile(
+        leading: Icon(ic, color: danger ? AppColors.filePdf : AppColors.body),
+        title: Text(label, style: TextStyle(color: danger ? AppColors.filePdf : AppColors.heading)),
+        onTap: onTap,
+        dense: true,
+      );
+  await showModalBottomSheet<void>(
+    context: context,
+    builder: (sheetCtx) => SafeArea(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+          child: Row(children: [
+            FileIcon(extension: h.name.contains('.') ? h.name.split('.').last : '', isDirectory: isFolder, mimeType: h.mimeType, size: 28),
+            const SizedBox(width: 10),
+            Expanded(child: Text(h.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
+          ]),
+        ),
+        const Divider(height: 1),
+        item(Icons.open_in_new, 'Open', () { Navigator.pop(sheetCtx); openDriveFile(context, f); }),
+        item(Icons.person_add_alt, 'Share', () { Navigator.pop(sheetCtx); showDriveShareSheet(context, f); }),
+        if (!isFolder) ...[
+          item(Icons.history, 'Version history', () { Navigator.pop(sheetCtx); showDriveVersionsSheet(context, f); }),
+          item(Icons.comment_outlined, 'Comments', () { Navigator.pop(sheetCtx); showDriveCommentsSheet(context, f); }),
+          item(Icons.label_outline, 'Tags…', () { Navigator.pop(sheetCtx); showDriveTagsSheet(context, f); }),
+          item(Icons.mail_outline, 'Send by email…', () { Navigator.pop(sheetCtx); showDriveEmailDialog(context, f); }),
+        ],
+        item(Icons.timeline, 'Activity', () { Navigator.pop(sheetCtx); showDriveActivitySheet(context, f); }),
+        item(Icons.drive_file_rename_outline, 'Rename', () async {
+          Navigator.pop(sheetCtx);
+          final name = await _promptRename(context, h.name);
+          if (name == null || name == h.name) return;
+          try { await api.rename(h.id, name); onChanged?.call(); }
+          catch (e) { if (context.mounted) _snack(context, friendlyError(e), err: true); }
+        }),
+        item(Icons.drive_file_move_outline, 'Move to…', () async {
+          Navigator.pop(sheetCtx);
+          final dest = await pickDriveFolder(context, api, title: 'Move "${h.name}"', actionLabel: 'Move here', excludeId: h.id);
+          if (dest == null) return;
+          try { await api.move(h.id, parentId: dest == 'root' ? null : dest); onChanged?.call(); }
+          catch (e) { if (context.mounted) _snack(context, friendlyError(e), err: true); }
+        }),
+        item(Icons.delete_outline, 'Delete', () async {
+          Navigator.pop(sheetCtx);
+          final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+            title: const Text('Move to trash?'),
+            content: Text('"${h.name}" will be moved to the trash.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+              TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Move to trash')),
+            ],
+          ));
+          if (ok != true) return;
+          try { await api.trash(h.id); onChanged?.call(); }
+          catch (e) { if (context.mounted) _snack(context, friendlyError(e), err: true); }
+        }, danger: true),
+        const SizedBox(height: 8),
+      ]),
+    ),
+  );
+}
+
+Future<String?> _promptRename(BuildContext context, String current) {
+  final ctrl = TextEditingController(text: current);
+  return showDialog<String>(context: context, builder: (c) => AlertDialog(
+    title: const Text('Rename'),
+    content: TextField(controller: ctrl, autofocus: true, decoration: const InputDecoration(labelText: 'Name')),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+      TextButton(onPressed: () => Navigator.pop(c, ctrl.text.trim()), child: const Text('Rename')),
+    ],
+  ));
+}
+
+void _snack(BuildContext c, String m, {bool err = false}) =>
+    ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m), backgroundColor: err ? AppColors.filePdf : AppColors.green700));
 
 /// Live search results, rendered inline in the shell's content area (no Scaffold)
 /// so the persistent top-bar search field stays focused while typing. Re-runs the
@@ -114,11 +205,15 @@ class _DriveSearchResultsState extends State<DriveSearchResults> {
           itemBuilder: (_, i) {
             final h = _hits[i];
             final ext = h.name.contains('.') ? h.name.split('.').last : '';
-            return ListTile(
-              leading: FileIcon(extension: ext, isDirectory: h.isDirectory, mimeType: h.mimeType, size: 32),
-              title: Text(h.name, overflow: TextOverflow.ellipsis),
-              subtitle: h.snippet.isNotEmpty ? Text(h.snippet, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)) : null,
-              onTap: () => _open(h),
+            return GestureDetector(
+              onSecondaryTapUp: (_) => showSearchHitActions(context, h, onChanged: _run),
+              child: ListTile(
+                leading: FileIcon(extension: ext, isDirectory: h.isDirectory, mimeType: h.mimeType, size: 32),
+                title: Text(h.name, overflow: TextOverflow.ellipsis),
+                subtitle: h.snippet.isNotEmpty ? Text(h.snippet, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)) : null,
+                onTap: () => _open(h),
+                onLongPress: () => showSearchHitActions(context, h, onChanged: _run),
+              ),
             );
           },
         ),
@@ -222,11 +317,15 @@ class _DriveSearchScreenState extends State<DriveSearchScreen> {
                       itemBuilder: (_, i) {
                         final h = _hits[i];
                         final ext = h.name.contains('.') ? h.name.split('.').last : '';
-                        return ListTile(
-                          leading: FileIcon(extension: ext, isDirectory: h.isDirectory, mimeType: h.mimeType, size: 32),
-                          title: Text(h.name, overflow: TextOverflow.ellipsis),
-                          subtitle: h.snippet.isNotEmpty ? Text(h.snippet, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)) : null,
-                          onTap: () => _open(h),
+                        return GestureDetector(
+                          onSecondaryTapUp: (_) => showSearchHitActions(context, h, onChanged: _run),
+                          child: ListTile(
+                            leading: FileIcon(extension: ext, isDirectory: h.isDirectory, mimeType: h.mimeType, size: 32),
+                            title: Text(h.name, overflow: TextOverflow.ellipsis),
+                            subtitle: h.snippet.isNotEmpty ? Text(h.snippet, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)) : null,
+                            onTap: () => _open(h),
+                            onLongPress: () => showSearchHitActions(context, h, onChanged: _run),
+                          ),
                         );
                       },
                     ),
