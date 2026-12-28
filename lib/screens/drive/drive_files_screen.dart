@@ -827,10 +827,12 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
   void _versions(DriveFile f) => showDriveVersionsSheet(context, f, onRestored: () {
         // A restore makes a new current version server-side; refresh the list so
         // its date/size update, and drop any stale on-device copy so reopening
-        // the file fetches the restored content.
-        if (_isFiles) _cache.clearFolderCache(_parentId);
-        unawaited(_cache.refreshKeptIds());
-        _load();
+        // the file fetches the restored content (this screen's _cache is the
+        // real provider instance — reliable even though the sheet is modal).
+        unawaited((_cache.offline?.remove(f.id) ?? Future.value()).then((_) {
+          if (_isFiles) _cache.clearFolderCache(_parentId);
+          return _cache.refreshKeptIds();
+        }).then((_) => _load()));
       });
   void _comments(DriveFile f) => showDriveCommentsSheet(context, f);
   void _activity(DriveFile f) => showDriveActivitySheet(context, f);

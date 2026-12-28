@@ -84,7 +84,8 @@ class _VersionsSheetState extends State<_VersionsSheet> {
 
   Future<void> _restore(BuildContext ctx, DriveVersion v) async {
     final nav = Navigator.of(ctx);
-    final cache = ctx.read<DriveCache?>();
+    DriveCache? cache;
+    try { cache = ctx.read<DriveCache>(); } catch (_) {/* not in this subtree */}
     try {
       await _api(ctx).restoreVersion(widget.file.id, v.id);
       // The file keeps its id but its current content changes. Drop any device
