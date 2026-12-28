@@ -55,6 +55,11 @@ class _DriveFormScreenState extends State<DriveFormScreen> {
   bool _pageLoading = true;
   bool _opened = false; // Windows: launched in the external browser
   String? _title;
+  // The webview's user agent with "PostaDriveApp" appended. Posta Form reads
+  // this to skip its consent screen and drop its web sidebar/top bar so the
+  // form fits the in-app view. applicationNameForUserAgent alone isn't honored
+  // by the desktop webviews, so we set the full userAgent explicitly.
+  String? _ua;
 
   // Windows webviews (WebView2) are unreliable — open in the real browser, as
   // the Office editor does. The launch URL works there too.
@@ -69,7 +74,21 @@ class _DriveFormScreenState extends State<DriveFormScreen> {
   void initState() {
     super.initState();
     _title = widget.file?.name;
+    if (!_useBrowser) _resolveUserAgent();
     _fetchUrl();
+  }
+
+  // Build "<default UA> PostaDriveApp" so Posta Form recognises the in-app
+  // viewer on every platform (the default UA keeps the real browser engine, so
+  // SSO and Posta Form still render normally). Only needed for the in-app
+  // webview; Windows opens in the external browser.
+  Future<void> _resolveUserAgent() async {
+    try {
+      final base = await inapp.InAppWebViewController.getDefaultUserAgent();
+      if (mounted) setState(() => _ua = base.contains('PostaDriveApp') ? base : '$base PostaDriveApp');
+    } catch (_) {
+      if (mounted) setState(() => _ua = 'PostaDriveApp'); // last resort
+    }
   }
 
   Future<void> _fetchUrl() async {
@@ -172,6 +191,8 @@ class _DriveFormScreenState extends State<DriveFormScreen> {
               ? _errorView()
               : _useBrowser
                   ? _browserView()
+                  : _ua == null
+                  ? _busy(widget.file == null ? 'Starting a new form…' : 'Opening form…')
                   : Stack(children: [
                       inapp.InAppWebView(
                         initialUrlRequest: inapp.URLRequest(url: inapp.WebUri(_url!)),
@@ -188,6 +209,7 @@ class _DriveFormScreenState extends State<DriveFormScreen> {
                           transparentBackground: true,
                           useShouldOverrideUrlLoading: true,
                           useOnDownloadStart: true,
+                          userAgent: _ua,
                           applicationNameForUserAgent: 'PostaDriveApp',
                           // Keep this form's session to this screen.
                           incognito: false,

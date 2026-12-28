@@ -824,7 +824,14 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
     if (fmt != null && mounted) await exportDriveFile(context, f, fmt);
   }
 
-  void _versions(DriveFile f) => showDriveVersionsSheet(context, f);
+  void _versions(DriveFile f) => showDriveVersionsSheet(context, f, onRestored: () {
+        // A restore makes a new current version server-side; refresh the list so
+        // its date/size update, and drop any stale on-device copy so reopening
+        // the file fetches the restored content.
+        if (_isFiles) _cache.clearFolderCache(_parentId);
+        unawaited(_cache.refreshKeptIds());
+        _load();
+      });
   void _comments(DriveFile f) => showDriveCommentsSheet(context, f);
   void _activity(DriveFile f) => showDriveActivitySheet(context, f);
   Future<void> _expiration(DriveFile f) => showDriveExpirationDialog(context, f, onChanged: () {
