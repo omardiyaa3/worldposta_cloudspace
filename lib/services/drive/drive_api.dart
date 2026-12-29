@@ -877,6 +877,18 @@ class DriveApi {
     return (url: m['url'] as String, canWrite: m['can_write'] == true);
   }
 
+  /// Release the file's WOPI lock (`POST /files/{id}/wopi-release`), called when
+  /// the in-app Office editor closes so a stale lock doesn't linger and block the
+  /// next version restore. Best-effort: silently ignored on older servers (404)
+  /// and never surfaces an error to the caller (the editor is already closing).
+  Future<void> wopiRelease(String id) async {
+    try {
+      await _c.post('/api/v1/files/$id/wopi-release', body: const {});
+    } on DriveException {
+      // ignore — the editor is closing; Collabora's own Unlock is the fallback.
+    }
+  }
+
   /// A one-time launch URL for the Office editor (`POST /files/{id}/wopi-launch`):
   /// it carries only a 60 s single-use code, and the page it opens POSTs the
   /// editor pass itself — so the pass never lands in a browser's address bar

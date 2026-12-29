@@ -44,6 +44,11 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
   bool _loadFailed = false; // the editor page failed to load in the webview
   // — fall back to the browser rather than show a blank page.
 
+  // Captured in initState so dispose() can release the WOPI lock without a
+  // (by-then-unmounted) context. Closing the editor should free the lock at once
+  // so the next version restore isn't blocked by a stale 30-minute lock.
+  DriveAccountManager? _dam;
+
   // ── TEMPORARY diagnostics (remove before release) ──────────────────────
   // Capture the real failure on a device: engine/user-agent, JS errors that
   // blank the page, console output and load errors. A bug icon in the app bar
@@ -154,7 +159,19 @@ class _DriveOfficeEditorState extends State<DriveOfficeEditor> {
   @override
   void initState() {
     super.initState();
+    _dam = context.read<DriveAccountManager>();
     _fetchUrl();
+  }
+
+  @override
+  void dispose() {
+    // Release the file's WOPI lock when the editor closes (best-effort, fire and
+    // forget). Collabora also issues its own Unlock, but that can lag or be lost
+    // on an unclean teardown; this clears the lock immediately so a restore right
+    // after closing isn't refused with "open in the editor".
+    final f = _dam?.activeApi?.wopiRelease(widget.file.id);
+    if (f != null) unawaited(f);
+    super.dispose();
   }
 
   Future<void> _fetchUrl() async {
