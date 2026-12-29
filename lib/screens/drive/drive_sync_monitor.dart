@@ -98,9 +98,9 @@ class DriveSyncMonitor extends StatelessWidget {
               const Icon(Icons.warning_amber_rounded, color: AppColors.away, size: 20),
               const SizedBox(width: 10),
               Expanded(child: Text(
-                '${s.conflicts} file${s.conflicts == 1 ? '' : 's'} changed in both places since the last sync. '
-                'Your conflict setting decided which copy was kept; the other copy is recoverable from the file\'s '
-                'version history on the Drive. See the Sync Log below for which files.',
+                '${s.conflicts} file${s.conflicts == 1 ? '' : 's'} changed on both this device and the Drive since the last sync. '
+                'Your conflict setting ("Keep this device\'s version" or "Keep the Drive\'s version") decided which copy to '
+                'keep; the other copy was overwritten. See the Sync Log below for which files.',
                 style: const TextStyle(fontSize: 12, color: AppColors.body),
               )),
             ])),

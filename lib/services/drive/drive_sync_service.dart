@@ -167,9 +167,8 @@ class DriveSyncService extends ChangeNotifier {
   int get deleted => _deleted;
   int get errors => _errors;
   /// Files that changed on both the device and the Drive in the last run; the
-  /// conflict setting decided which copy won. The losing copy is recoverable
-  /// (localWins: the Drive's previous content stays in the server version
-  /// history). Surfaced so a resolved conflict is not silent.
+  /// conflict setting decided which copy won and the other was overwritten
+  /// (intended — the user chose the policy). Surfaced so it is not silent.
   int get conflicts => _conflicts;
   String get currentFile => _currentFile;
   List<String> get log => List.unmodifiable(_log);
