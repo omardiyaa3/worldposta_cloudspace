@@ -168,6 +168,24 @@ class DriveClient {
     return e;
   }
 
+  /// Issues an authenticated GET that is NOT followed past the first redirect,
+  /// returning the absolute `Location` of a 3xx response (null otherwise). Used
+  /// to resolve a server redirect — e.g. Posta Note's open endpoint — whose
+  /// target must be opened in a web view, not fetched here. A 401 still fires
+  /// [onUnauthorized] so a revoked token logs the account out as usual.
+  Future<String?> redirectLocation(String path, {Map<String, dynamic>? query}) async {
+    final req = http.Request('GET', _uri(path, query))..followRedirects = false;
+    req.headers.addAll(_authHeaders);
+    final streamed = await _http.send(req);
+    await streamed.stream.drain<void>(); // release the connection
+    if (streamed.statusCode == 401) onUnauthorized?.call();
+    if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
+      final loc = streamed.headers['location'];
+      if (loc != null && loc.isNotEmpty) return _uri(path).resolve(loc).toString();
+    }
+    return null;
+  }
+
   // ── Binary download (Range-capable) ─────────────────────────────────────────
 
   /// Streams a file's content to memory. Pass [rangeStart]/[rangeEnd] for a

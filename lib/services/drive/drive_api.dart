@@ -929,6 +929,39 @@ class DriveApi {
     return _photoEnabled!;
   }
 
+  // ── Posta Note ────────────────────────────────────────────────────────────
+
+  bool? _notesEnabled;
+  String? _noteBase; // e.g. https://note.worldposta.com (no trailing slash)
+
+  /// Whether this Drive offers Posta Note (the notebooks app). Caches the
+  /// answer and the note app's base URL per session; a failure is not cached.
+  Future<bool> notesEnabled() async {
+    if (_notesEnabled != null) return _notesEnabled!;
+    try {
+      final data = await _c.get('/api/v1/notes/enabled') as Map?;
+      _notesEnabled = data?['enabled'] == true;
+      // The server reports the note app via icon_url (<noteURL>/icon-192.png);
+      // strip the suffix to get the base, so no app update is needed if it moves.
+      final icon = (data?['icon_url'] as String?)?.trim();
+      if (_notesEnabled! && icon != null && icon.isNotEmpty) {
+        _noteBase = icon.replaceFirst(RegExp(r'/icon-192\.png/?$'), '');
+      }
+    } catch (_) {
+      return false;
+    }
+    return _notesEnabled!;
+  }
+
+  /// Posta Note's base URL (set by [notesEnabled]); null until that resolves.
+  String? get noteBaseUrl => _noteBase;
+
+  /// The URL to open an existing Posta Note item ([fileId], a NoteMIME Drive
+  /// file): Drive's open endpoint 302-redirects to the notebook on the note
+  /// app. Returns that absolute URL, or null if it can't be resolved.
+  Future<String?> noteOpenUrl(String fileId) =>
+      _c.redirectLocation('/api/v1/notes/open/${Uri.encodeComponent(fileId)}');
+
   // ── Posta Form ──────────────────────────────────────────────────────────
 
   bool? _formsEnabled;

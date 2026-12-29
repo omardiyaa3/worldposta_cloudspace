@@ -119,6 +119,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
     _loadPinned();
     _api.formsEnabled().then((on) { if (mounted && on != _formsOn) setState(() => _formsOn = on); });
     _api.photoEnabled().then((on) { if (mounted && on != _photoOn) setState(() => _photoOn = on); });
+    _api.notesEnabled().then((on) { if (mounted && on != _notesOn) setState(() => _notesOn = on); });
     // Keep the open list in step with changes made elsewhere (the sync client,
     // the web, another device, the background poll) so items appear or vanish
     // without having to leave the page and come back. The listener mirrors the
@@ -194,6 +195,10 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
   /// Photo" on pictures).
   bool _photoOn = false;
 
+  /// Whether this Drive offers Posta Note ("Note" in New; NoteMIME items open
+  /// in the Posta Note app).
+  bool _notesOn = false;
+
   /// The "New" menu — shared by the header buttons and the sidebar "New"
   /// button: a tidy grid (Upload, Folder, then Document / Spreadsheet /
   /// Presentation / Form) plus "Other file…" for text and Markdown. Acts on
@@ -230,6 +235,8 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
                 _NewTile(icon: const FormFileIcon(size: 30), tint: FormFileIcon.lime, label: 'Form', onTap: () => go(ctx, _createForm)),
               if (_photoOn)
                 _NewTile(icon: const PhotoAppIcon(size: 28), tint: AppColors.green700, label: 'Photo', onTap: () => go(ctx, () => openDrivePhoto(context, folderId: _parentId))),
+              if (_notesOn)
+                _NewTile(icon: const Icon(Icons.sticky_note_2_outlined, size: 28, color: Color(0xFF679A41)), tint: const Color(0xFF679A41), label: 'Note', onTap: () => go(ctx, () => openDriveNote(context))),
             ]),
             const SizedBox(height: 6),
             Align(
