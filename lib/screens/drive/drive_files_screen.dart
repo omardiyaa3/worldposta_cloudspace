@@ -120,6 +120,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
     _api.formsEnabled().then((on) { if (mounted && on != _formsOn) setState(() => _formsOn = on); });
     _api.photoEnabled().then((on) { if (mounted && on != _photoOn) setState(() => _photoOn = on); });
     _api.notesEnabled().then((on) { if (mounted && on != _notesOn) setState(() => _notesOn = on); });
+    _api.primeFileIcons(); // mirror Drive's Word/Excel/PowerPoint marks (once per run)
     // Keep the open list in step with changes made elsewhere (the sync client,
     // the web, another device, the background poll) so items appear or vanish
     // without having to leave the page and come back. The listener mirrors the
@@ -228,15 +229,15 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
             const Text('Create', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.muted)),
             const SizedBox(height: 10),
             _NewGrid(children: [
-              _NewTile(icon: FileTypeBadge(extension: 'docx', size: 30), tint: getFileTypeColor('docx'), label: 'Document', onTap: () => go(ctx, () => _createOffice('docx', 'Document'))),
-              _NewTile(icon: FileTypeBadge(extension: 'xlsx', size: 30), tint: getFileTypeColor('xlsx'), label: 'Spreadsheet', onTap: () => go(ctx, () => _createOffice('xlsx', 'Spreadsheet'))),
-              _NewTile(icon: FileTypeBadge(extension: 'pptx', size: 30), tint: getFileTypeColor('pptx'), label: 'Presentation', onTap: () => go(ctx, () => _createOffice('pptx', 'Presentation'))),
+              _NewTile(icon: const OfficeFileIcon(extension: 'docx', size: 30), tint: AppColors.green700, label: 'Document', onTap: () => go(ctx, () => _createOffice('docx', 'Document'))),
+              _NewTile(icon: const OfficeFileIcon(extension: 'xlsx', size: 30), tint: AppColors.green700, label: 'Spreadsheet', onTap: () => go(ctx, () => _createOffice('xlsx', 'Spreadsheet'))),
+              _NewTile(icon: const OfficeFileIcon(extension: 'pptx', size: 30), tint: AppColors.green700, label: 'Presentation', onTap: () => go(ctx, () => _createOffice('pptx', 'Presentation'))),
               if (_formsOn)
                 _NewTile(icon: const FormFileIcon(size: 30), tint: FormFileIcon.lime, label: 'Form', onTap: () => go(ctx, _createForm)),
               if (_photoOn)
                 _NewTile(icon: const PhotoAppIcon(size: 28), tint: AppColors.green700, label: 'Photo', onTap: () => go(ctx, () => openDrivePhoto(context, folderId: _parentId))),
               if (_notesOn)
-                _NewTile(icon: const Icon(Icons.sticky_note_2_outlined, size: 28, color: Color(0xFF679A41)), tint: const Color(0xFF679A41), label: 'Note', onTap: () => go(ctx, () => openDriveNote(context))),
+                _NewTile(icon: const NoteAppIcon(size: 28), tint: const Color(0xFF679A41), label: 'Note', onTap: () => go(ctx, () => openDriveNote(context))),
             ]),
             const SizedBox(height: 6),
             Align(
@@ -261,6 +262,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
     try {
       final f = await _api.createFile(kind, name: name, parentId: _parentId);
       _cache.clearFolderCache(_parentId);
+      unawaited(_cache.refreshRecent()); // a new file shows in Recents at once
       await _load();
       if (mounted) _open(f);
     } catch (e) {
@@ -273,6 +275,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
   Future<void> _createForm() async {
     await openDriveForm(context, parentId: _parentId);
     _cache.clearFolderCache(_parentId);
+    unawaited(_cache.refreshRecent()); // a new form shows in Recents at once
     await _load();
   }
 
@@ -533,6 +536,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
     try {
       final f = await _api.createFile(result.kind, name: result.name, parentId: _parentId);
       _cache.clearFolderCache(_parentId);
+      unawaited(_cache.refreshRecent()); // a new file shows in Recents at once
       await _load();
       _snack('Created "${f.name}"');
       if (mounted && !f.isDirectory) _open(f); // office → Collabora, text → editor
@@ -588,8 +592,9 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
     await _load();
     if (done > 0) {
       await _snack(_uploadCancel ? 'Upload cancelled ($done uploaded)' : 'Uploaded $done file${done == 1 ? '' : 's'}');
+      unawaited(_cache.refreshRecent()); // uploaded files show in Recents at once
       Future.delayed(const Duration(seconds: 2), () {
-        if (mounted) { _cache.clearFolderCache(_parentId); _load(); }
+        if (mounted) { _cache.clearFolderCache(_parentId); _load(); unawaited(_cache.refreshRecent()); }
       });
     }
   }

@@ -2,7 +2,10 @@ import 'dart:io' show File;
 
 import 'package:flutter/material.dart';
 import '../config/theme.dart';
+import '../models/drive_file.dart' show postaNoteMime;
 import '../services/drive/form_icon_cache.dart';
+import '../services/drive/note_icon_cache.dart';
+import '../services/drive/office_icon_cache.dart';
 import '../services/drive/photo_icon_cache.dart';
 
 class FileTypeBadge extends StatelessWidget {
@@ -67,8 +70,68 @@ class FileIcon extends StatelessWidget {
       );
     }
     if (mimeType == 'application/vnd.worldposta.form') return FormFileIcon(size: size);
+    if (mimeType == postaNoteMime) return NoteAppIcon(size: size);
+    // Office types use the Posta Word / Excel / PowerPoint marks Drive serves.
+    if (OfficeIconCache.keyForExtension(extension) != null) {
+      return OfficeFileIcon(extension: extension, size: size);
+    }
     return FileTypeBadge(extension: extension, size: size);
   }
+}
+
+/// A Word / Excel / PowerPoint file: the mark Drive serves (OfficeIconCache — a
+/// new logo needs no app update), else the built-in lettered badge. Mirrors
+/// [FormFileIcon].
+class OfficeFileIcon extends StatelessWidget {
+  final String extension;
+  final double size;
+  const OfficeFileIcon({super.key, required this.extension, this.size = 32});
+
+  @override
+  Widget build(BuildContext context) {
+    final key = OfficeIconCache.keyForExtension(extension);
+    OfficeIconCache.load();
+    return ValueListenableBuilder<int>(
+      valueListenable: OfficeIconCache.rev,
+      builder: (context, _, __) {
+        final f = key == null ? null : OfficeIconCache.fileFor(key);
+        if (f == null) return FileTypeBadge(extension: extension, size: size);
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(size * 0.19),
+          child: Image.file(f, width: size, height: size, fit: BoxFit.contain,
+              filterQuality: FilterQuality.medium,
+              errorBuilder: (_, __, ___) => FileTypeBadge(extension: extension, size: size)),
+        );
+      },
+    );
+  }
+}
+
+/// The Posta Note icon: the one Posta Note serves (so a new logo needs no app
+/// update — [NoteIconCache] keeps it), else the built-in note glyph. Mirrors
+/// [PhotoAppIcon].
+class NoteAppIcon extends StatelessWidget {
+  final double size;
+  final Color fallbackColor;
+  const NoteAppIcon({super.key, this.size = 28, this.fallbackColor = const Color(0xFF679A41)});
+
+  @override
+  Widget build(BuildContext context) {
+    NoteIconCache.load();
+    return ValueListenableBuilder<File?>(
+      valueListenable: NoteIconCache.file,
+      builder: (context, f, _) => f == null
+          ? _builtIn()
+          : ClipRRect(
+              borderRadius: BorderRadius.circular(size * 0.19),
+              child: Image.file(f, width: size, height: size, fit: BoxFit.contain,
+                  filterQuality: FilterQuality.medium, errorBuilder: (_, __, ___) => _builtIn()),
+            ),
+    );
+  }
+
+  // Before the server's icon is downloaded (first launch, offline): a note glyph.
+  Widget _builtIn() => Icon(Icons.sticky_note_2_outlined, color: fallbackColor, size: size);
 }
 
 /// Posta Form's icon: the one Posta Form serves (FormIconCache — a new logo

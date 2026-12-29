@@ -10,6 +10,8 @@
 
 import 'dart:async';
 import 'form_icon_cache.dart';
+import 'note_icon_cache.dart';
+import 'office_icon_cache.dart';
 import 'photo_icon_cache.dart';
 import 'dart:typed_data';
 import '../../models/drive_file.dart';
@@ -946,6 +948,9 @@ class DriveApi {
       final icon = (data?['icon_url'] as String?)?.trim();
       if (_notesEnabled! && icon != null && icon.isNotEmpty) {
         _noteBase = icon.replaceFirst(RegExp(r'/icon-192\.png/?$'), '');
+        // The Posta Note icon is served by Note (cached), so a new logo needs no
+        // app update.
+        unawaited(NoteIconCache.refresh(icon));
       }
     } catch (_) {
       return false;
@@ -955,6 +960,14 @@ class DriveApi {
 
   /// Posta Note's base URL (set by [notesEnabled]); null until that resolves.
   String? get noteBaseUrl => _noteBase;
+
+  /// This Drive's origin, e.g. https://drive.worldposta.com (no trailing slash).
+  String get baseUrl => _c.baseUrl;
+
+  /// Downloads the Office file-type icons (Word/Excel/PowerPoint) Drive serves,
+  /// so the file list and New menu mirror the web — a new logo needs no app
+  /// release. Safe to call on every screen load (fetches once per run).
+  void primeFileIcons() => unawaited(OfficeIconCache.refresh(_c.baseUrl));
 
   /// The URL to open an existing Posta Note item ([fileId], a NoteMIME Drive
   /// file): Drive's open endpoint 302-redirects to the notebook on the note
