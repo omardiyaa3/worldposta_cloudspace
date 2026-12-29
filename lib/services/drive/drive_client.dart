@@ -49,7 +49,6 @@ String friendlyError(Object e) {
     if (e.isSuspended) return 'This account is suspended.';
     if (e.isNotFound) return 'That item no longer exists.';
     if (e.isQuota) return 'Not enough storage space.';
-    if (e.code == 'editor_open') return 'This file is open in the editor. Close it there, then restore the version.';
     if (e.isConflict) return 'Something with that name already exists here.';
     if (e.code == 'permission_denied' || e.status == 403) return 'You don’t have permission to do that.';
     if (e.status == 0) return 'Can’t reach the server. Check your connection.';
