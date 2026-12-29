@@ -221,12 +221,28 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
       return;
     }
     void go(BuildContext ctx, VoidCallback fn) { Navigator.pop(ctx); fn(); }
+    // Re-check any feature still off: a transient network error during the
+    // one-shot startup check can leave Studio/Note/Form hidden until a restart.
+    // These calls cache only on success, so a retry here recovers them, and the
+    // open sheet updates when a late result arrives.
+    StateSetter? setSheet;
+    var sheetOpen = true;
+    void refreshSheet() { if (sheetOpen) setSheet?.call(() {}); }
+    void recheckFeatures() {
+      if (!_formsOn) _api.formsEnabled().then((on) { if (on && mounted) { setState(() => _formsOn = true); refreshSheet(); } });
+      if (!_photoOn) _api.photoEnabled().then((on) { if (on && mounted) { setState(() => _photoOn = true); refreshSheet(); } });
+      if (!_notesOn) _api.notesEnabled().then((on) { if (on && mounted) { setState(() => _notesOn = true); refreshSheet(); } });
+    }
+    recheckFeatures();
     showModalBottomSheet(
       context: context,
       showDragHandle: true,
       backgroundColor: AppColors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => SafeArea(
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, ss) {
+        setSheet = ss;
+        return SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -262,8 +278,10 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
             ),
           ]),
         ),
+        );
+        },
       ),
-    );
+    ).whenComplete(() => sheetOpen = false);
   }
 
   /// New Document / Spreadsheet / Presentation: ask for a name, create, open.
