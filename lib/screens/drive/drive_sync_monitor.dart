@@ -89,8 +89,22 @@ class DriveSyncMonitor extends StatelessWidget {
             _stat(Icons.download, '${s.downloaded}', 'Down', AppColors.green700),
             _stat(Icons.upload, '${s.uploaded}', 'Up', AppColors.azure47),
             _stat(Icons.delete_outline, '${s.deleted}', 'Removed', AppColors.away),
+            _stat(Icons.merge_type, '${s.conflicts}', 'Conflicts', AppColors.away),
             _stat(Icons.error_outline, '${s.errors}', 'Errors', AppColors.filePdf),
           ])),
+          if (s.conflicts > 0) ...[
+            const SizedBox(height: 12),
+            _card(child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.warning_amber_rounded, color: AppColors.away, size: 20),
+              const SizedBox(width: 10),
+              Expanded(child: Text(
+                '${s.conflicts} file${s.conflicts == 1 ? '' : 's'} changed in both places since the last sync. '
+                'Your conflict setting decided which copy was kept; the other copy is recoverable from the file\'s '
+                'version history on the Drive. See the Sync Log below for which files.',
+                style: const TextStyle(fontSize: 12, color: AppColors.body),
+              )),
+            ])),
+          ],
           const SizedBox(height: 12),
           _card(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [

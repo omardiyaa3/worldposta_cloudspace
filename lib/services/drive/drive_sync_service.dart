@@ -124,7 +124,7 @@ class DriveSyncService extends ChangeNotifier {
   bool _syncing = false;
   String _status = 'Not syncing';
   DateTime? _lastSync;
-  int _downloaded = 0, _uploaded = 0, _deleted = 0, _errors = 0;
+  int _downloaded = 0, _uploaded = 0, _deleted = 0, _errors = 0, _conflicts = 0;
   String _currentFile = '';
   final List<String> _log = [];
   Map<String, SyncJournalEntry> _journal = {};
@@ -166,6 +166,11 @@ class DriveSyncService extends ChangeNotifier {
   int get uploaded => _uploaded;
   int get deleted => _deleted;
   int get errors => _errors;
+  /// Files that changed on both the device and the Drive in the last run; the
+  /// conflict setting decided which copy won. The losing copy is recoverable
+  /// (localWins: the Drive's previous content stays in the server version
+  /// history). Surfaced so a resolved conflict is not silent.
+  int get conflicts => _conflicts;
   String get currentFile => _currentFile;
   List<String> get log => List.unmodifiable(_log);
 
@@ -286,7 +291,7 @@ class DriveSyncService extends ChangeNotifier {
       ..writeln('Live updates: ${_periodic ? 'not used (timed mode)' : _feedUp ? 'connected' : 'not connected${(_feed?.lastProblem ?? '').isEmpty ? '' : ' (${_feed!.lastProblem})'}'}')
       ..writeln('Not synced folders: ${_excluded.isEmpty ? '(none)' : _excluded.join(', ')}')
       ..writeln('Status: $_status · last sync: ${_lastSync == null ? 'never' : _stamp(_lastSync!)}')
-      ..writeln('Last run: $_downloaded down, $_uploaded up, $_deleted removed, $_errors errors · ${_journal.length} items in journal')
+      ..writeln('Last run: $_downloaded down, $_uploaded up, $_deleted removed, $_errors errors, $_conflicts conflicts · ${_journal.length} items in journal')
       ..writeln('─' * 60)
       ..write(history);
     return b.toString();
@@ -687,7 +692,7 @@ class DriveSyncService extends ChangeNotifier {
       }
     }
     _waitingForWifi = false;
-    _downloaded = _uploaded = _deleted = _errors = 0;
+    _downloaded = _uploaded = _deleted = _errors = _conflicts = 0;
     _status = 'Syncing…';
     notifyListeners();
     try {
@@ -894,10 +899,14 @@ class DriveSyncService extends ChangeNotifier {
           // confusing than useful (it synced back up as a stray file).
           await _download(a.relPath, a.remote!);
           _downloaded++;
+          if (a.conflict) _conflicts++;
           _log2(a.conflict
               ? 'download ${a.relPath} (the Drive\'s version won; this device\'s edit was replaced)'
               : 'download ${a.relPath}');
         case SyncOp.upload:
+          // Both sides changed and this device's version won ("Keep this
+          // device's version"): count it so the resolved conflict is surfaced.
+          if (a.conflict) _conflicts++;
           final path = await _localPath(a.relPath);
           final name = a.relPath.split('/').last;
           final mime = lookupMimeType(name) ?? 'application/octet-stream';
@@ -927,6 +936,9 @@ class DriveSyncService extends ChangeNotifier {
               _log2('upload (new version) ${a.relPath}');
             } on DriveException catch (e) {
               if (e.status != 412) rethrow;
+              // A conflict surfaced only now (the Drive changed since this sync
+              // began); count it unless this action was already a known conflict.
+              if (!a.conflict) _conflicts++;
               final fresh = await api.fileDetail(existingId);
               final local = await File(path).stat();
               final keep = resolveLateConflict(
