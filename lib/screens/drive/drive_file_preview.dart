@@ -10,7 +10,6 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:provider/provider.dart';
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
@@ -26,6 +25,7 @@ import '../../services/drive/drive_cache.dart';
 import '../../services/drive/drive_client.dart';
 import '../../services/drive/drive_offline_store.dart';
 import '../../services/drive/safe_paths.dart';
+import 'drive_file_sheets.dart' show showDriveVersionsSheet;
 import 'drive_office_editor.dart';
 import 'drive_open_file.dart' show driveOfficeExtensions;
 
@@ -420,51 +420,14 @@ class _DriveFilePreviewState extends State<DriveFilePreview> {
   String get _accountId => context.read<DriveAccountManager>().activeAccount!.id;
 
   void _showVersions() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-      builder: (ctx) => FutureBuilder<List<DriveVersion>>(
-        future: _api.listVersions(widget.file.id),
-        builder: (ctx, snap) => Container(
-          height: MediaQuery.of(ctx).size.height * 0.6,
-          padding: const EdgeInsets.all(20),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Row(children: [Icon(Icons.history, color: AppColors.green800, size: 20), SizedBox(width: 8), Text('Version history', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.heading))]),
-            const SizedBox(height: 12),
-            const Divider(),
-            Expanded(
-              child: snap.connectionState == ConnectionState.waiting
-                  ? const Center(child: CircularProgressIndicator(color: AppColors.green700))
-                  : (snap.data?.isEmpty ?? true)
-                      ? const Center(child: Text('No versions', style: TextStyle(color: AppColors.muted)))
-                      : ListView(children: snap.data!.map((v) => ListTile(
-                            dense: true,
-                            leading: Icon(v.isCurrent ? Icons.check_circle : Icons.history, size: 20, color: v.isCurrent ? AppColors.green700 : AppColors.muted),
-                            title: Text(v.label ?? (v.createdAt != null ? DateFormat('MMM d, y  h:mm a').format(v.createdAt!.toLocal()) : v.id.substring(0, 8)), style: const TextStyle(fontSize: 13)),
-                            subtitle: Text('${(v.sizeBytes / 1024).toStringAsFixed(1)} KB${v.isCurrent ? ' · current' : ''}', style: const TextStyle(fontSize: 11, color: AppColors.muted)),
-                            trailing: v.isCurrent
-                                ? null
-                                : TextButton(
-                                    onPressed: () async {
-                                      Navigator.pop(ctx);
-                                      try {
-                                        await _api.restoreVersion(widget.file.id, v.id);
-                                        _snack('Version restored');
-                                        setState(() { _loading = true; _bytes = null; });
-                                        if (_inlineable) _load();
-                                      } catch (e) {
-                                        _snack('Restore failed: ${friendlyError(e)}', err: true);
-                                      }
-                                    },
-                                    child: const Text('Restore'),
-                                  ),
-                          )).toList()),
-            ),
-          ]),
-        ),
-      ),
-    );
+    // Use the shared Version history sheet (numbers, full dates, Download,
+    // Compare and Restore) so the preview matches the file list and the web.
+    showDriveVersionsSheet(context, widget.file, onRestored: () {
+      if (mounted) {
+        setState(() { _loading = true; _bytes = null; });
+        if (_inlineable) _load();
+      }
+    });
   }
 
   void _showComments() {

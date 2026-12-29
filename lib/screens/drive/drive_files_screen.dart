@@ -73,6 +73,16 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
   bool _isGrid = true;
   _SortCol _sortCol = _SortCol.name;
   bool _sortAsc = true;
+  // Recent is time-ordered by the server (newest first); keep that order until
+  // the user explicitly picks a sort column, so a just-created file stays on top
+  // instead of being re-sorted alphabetically.
+  bool _userSorted = false;
+  // Ids of items also shared with me, so My Drive can mark a folder/file that
+  // another person owns (it shows in both My Drive and Shared with me).
+  Set<String> _sharedWithMeIds = const {};
+  void _refreshSharedIdx() {
+    if (_isFiles) _sharedWithMeIds = _cache.sharedWithMe.map((f) => f.id).toSet();
+  }
   final Set<String> _selected = {};
   bool _selectMode = false; // header "Select" toggled on (checkboxes visible)
   bool get _selecting => _selectMode || _selected.isNotEmpty;
@@ -177,6 +187,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
       }
     }
     if (next == null) return;
+    _refreshSharedIdx();
     final sorted = _sorted(next);
     if (!_sameList(sorted, _files)) setState(() => _files = sorted);
   }
@@ -235,7 +246,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
               if (_formsOn)
                 _NewTile(icon: const FormFileIcon(size: 30), tint: FormFileIcon.lime, label: 'Form', onTap: () => go(ctx, _createForm)),
               if (_photoOn)
-                _NewTile(icon: const PhotoAppIcon(size: 28), tint: AppColors.green700, label: 'Photo', onTap: () => go(ctx, () => openDrivePhoto(context, folderId: _parentId))),
+                _NewTile(icon: const PhotoAppIcon(size: 28), tint: AppColors.green700, label: 'Studio', onTap: () => go(ctx, () => openDrivePhoto(context, folderId: _parentId))),
               if (_notesOn)
                 _NewTile(icon: const NoteAppIcon(size: 28), tint: const Color(0xFF679A41), label: 'Note', onTap: () => go(ctx, () => openDriveNote(context))),
             ]),
@@ -326,6 +337,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
         case DriveViewMode.tag:
           items = widget.tag == null ? <DriveFile>[] : await _api.listByTag(widget.tag!.id);
       }
+      _refreshSharedIdx();
       if (mounted) {
         setState(() {
           _files = _sorted(items);
@@ -361,6 +373,9 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
   List<DriveFile> _sorted(List<DriveFile> items) {
     items = _markStarred(items);
     final list = List<DriveFile>.from(items);
+    // Recent arrives newest-first from the server; don't re-sort it alphabetically
+    // unless the user chose a column — otherwise a new file lands mid-list.
+    if (widget.mode == DriveViewMode.recent && !_userSorted) return list;
     list.sort((a, b) {
       if (a.isDirectory != b.isDirectory) return a.isDirectory ? -1 : 1; // dirs first
       int cmp;
@@ -379,6 +394,7 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
 
   void _setSort(_SortCol col) {
     setState(() {
+      _userSorted = true; // the user chose an order; honour it even in Recent
       if (_sortCol == col) {
         _sortAsc = !_sortAsc;
       } else {
@@ -1316,6 +1332,11 @@ class _DriveFilesScreenState extends State<DriveFilesScreen> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Flexible(child: Text(f.name, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.heading), overflow: TextOverflow.ellipsis)),
+                if (_isFiles && _sharedWithMeIds.contains(f.id))
+                  const Padding(
+                    padding: EdgeInsets.only(left: 4),
+                    child: Tooltip(message: 'Shared with you', child: Icon(Icons.people_outline, size: 14, color: AppColors.azure47)),
+                  ),
                 if (!f.isDirectory && _kept.contains(f.id))
                   const Padding(
                     padding: EdgeInsets.only(left: 4),

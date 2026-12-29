@@ -82,7 +82,7 @@ class _DrivePhotoScreenState extends State<DrivePhotoScreen> {
       );
       if (mounted) setState(() => _ready = true);
     } catch (e) {
-      if (mounted) setState(() => _error = 'Could not open Posta Photo. Please try again.');
+      if (mounted) setState(() => _error = 'Could not open Posta Studio. Please try again.');
     }
   }
 
@@ -138,7 +138,7 @@ class _DrivePhotoScreenState extends State<DrivePhotoScreen> {
       body: _error != null
           ? _message(_error!)
           : !_ready
-              ? _busy('Opening Posta Photo…')
+              ? _busy('Opening Posta Studio…')
               : _useBrowser
                   ? _browserView()
                   : Stack(children: [
